@@ -2546,6 +2546,9 @@ async function loadDashboardSalesDetails() {
 async function loadPOS() {
   const content = $("pageContent");
   const cart = [];
+  const {data: taxSettings,error: taxError} = await db.from("store_settings").select("tax_enabled,tax_rate").eq("id",1).single();
+  if(taxError) { content.textContent = taxError.message; return; }
+  const taxRate = taxSettings.tax_enabled ? Number(taxSettings.tax_rate) : 0;
 
   content.innerHTML = `
     <div class="panel">
@@ -2563,7 +2566,7 @@ async function loadPOS() {
     <div class="panel">
       <h2>سلة المشتريات</h2>
       <div id="posCart"></div>
-      <h2>الإجمالي: <span id="posTotal">0.00</span> ريال</h2>
+      <p>قبل الضريبة: <span id="posSubtotal">0.00</span> ريال</p><p>الضريبة: <span id="posTax">0.00</span> ريال</p><h2>الإجمالي: <span id="posTotal">0.00</span> ريال</h2>
 
       <label>طريقة الدفع</label>
       <select id="posPayment">
@@ -2615,9 +2618,11 @@ async function loadPOS() {
 
     container.appendChild(table);
 
-    $("posTotal").textContent = cart
-      .reduce((sum, item) => sum + item.price, 0)
-      .toFixed(2);
+    const subtotal = cart.reduce((sum,item)=>sum+Math.round(item.price*100),0);
+    const tax = cart.reduce((sum,item)=>sum+Math.round(item.price*taxRate+1e-9),0);
+    $("posSubtotal").textContent=(subtotal/100).toFixed(2);
+    $("posTax").textContent=(tax/100).toFixed(2);
+    $("posTotal").textContent=((subtotal+tax)/100).toFixed(2);
     $("posCheckout").disabled = cart.length === 0;
   }
 
@@ -3093,6 +3098,10 @@ statusCell.style.color =
         win.document.createElement("hr")
       );
 
+     const subtotal = items.reduce((sum,item)=>sum+Number(item.sale_price),0);
+     const tax = items.reduce((sum,item)=>sum+Number(item.tax_amount||0),0);
+     line("p", "قبل الضريبة: " + subtotal.toFixed(2) + " ريال");
+     line("p", "الضريبة: " + tax.toFixed(2) + " ريال");
      line("h3", "إجمالي الفاتورة: " +
   Number(invoice.total_amount).toFixed(2) + " ريال");
 
@@ -3367,7 +3376,7 @@ async function loadReturns() {
           stock.serial_number;
 
         row.insertCell().textContent =
-          money(item.sale_price);
+          money(Number(item.sale_price)+Number(item.tax_amount||0));
 
         const button =
           document.createElement("button");
@@ -3397,7 +3406,7 @@ async function loadReturns() {
 
           if (!confirm(
             "تأكيد إرجاع الصنف بمبلغ " +
-            money(item.sale_price)
+            money(Number(item.sale_price)+Number(item.tax_amount||0))
           )) return;
 
           busy = true;
