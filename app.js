@@ -199,7 +199,11 @@ async function openPage(page) {
 
 } else if (page === "invoices") {
 
-  await loadInvoices();
+ await loadInvoices();
+
+} else if (page === "returns") {
+
+    await loadReturns();
 
 } else {
     const content = $("pageContent");
@@ -3016,4 +3020,367 @@ async function loadInvoices() {
   $("invoiceRefresh").onclick = fetchInvoices;
 
   await fetchInvoices();
+}
+// ========================================
+// إدارة المرتجعات - حوامض سيلين
+// ========================================
+
+async function loadReturns() {
+
+  const content = $("pageContent");
+
+  content.innerHTML = `
+    <div class="card">
+      <h2>🔄 إدارة المرتجعات</h2>
+
+      <label>رقم الفاتورة</label>
+      <input id="returnInvoice"
+        placeholder="أدخل رقم الفاتورة">
+
+      <button id="returnSearch">
+        🔍 البحث عن الفاتورة
+      </button>
+
+      <p id="returnMessage"></p>
+      <div id="returnItems"></div>
+
+      <label>سبب الإرجاع</label>
+      <input id="returnReason"
+        placeholder="أدخل سبب الإرجاع">
+
+      <label>حالة المنتج</label>
+      <select id="returnCondition">
+        <option value="resellable">
+          صالح لإعادة البيع
+        </option>
+        <option value="damaged">تالف</option>
+        <option value="expired">
+          منتهي الصلاحية
+        </option>
+      </select>
+
+      <label>طريقة استرداد المبلغ</label>
+      <select id="returnMethod">
+        <option value="cash">نقدي</option>
+        <option value="card">شبكة</option>
+        <option value="transfer">
+          تحويل بنكي
+        </option>
+      </select>
+    </div>
+
+    <div class="card">
+      <h2>📋 سجل المرتجعات</h2>
+      <button id="returnRefresh">
+        تحديث السجل
+      </button>
+      <div id="returnHistory"></div>
+    </div>
+  `;
+
+  const message = $("returnMessage");
+  const itemsBox = $("returnItems");
+  const historyBox = $("returnHistory");
+
+  let busy = false;
+
+  const money = value =>
+    Number(value).toFixed(2) + " ريال";
+
+  function makeTable(box, headers) {
+
+    box.replaceChildren();
+
+    const table = document.createElement("table");
+    const header = table.insertRow();
+
+    headers.forEach(label => {
+      const th = document.createElement("th");
+      th.textContent = label;
+      header.appendChild(th);
+    });
+
+    box.appendChild(table);
+
+    return table;
+  }
+
+  async function fetchHistory() {
+
+    try {
+
+      const { data, error } = await db
+        .from("sales_returns")
+        .select("*")
+        .order("created_at", {
+          ascending: false
+        })
+        .limit(200);
+
+      if (error) throw error;
+
+      const table = makeTable(historyBox, [
+        "رقم المرتجع",
+        "التاريخ",
+        "المبلغ",
+        "السبب",
+        "الحالة",
+        "طريقة الاسترداد"
+      ]);
+
+      const conditions = {
+        resellable: "صالح للبيع",
+        damaged: "تالف",
+        expired: "منتهي الصلاحية"
+      };
+
+      const methods = {
+        cash: "نقدي",
+        card: "شبكة",
+        transfer: "تحويل بنكي"
+      };
+
+      for (const item of data || []) {
+
+        const row = table.insertRow();
+
+        [
+          item.return_number,
+          new Date(item.created_at)
+            .toLocaleString("ar-SA"),
+          money(item.refund_amount),
+          item.reason,
+          conditions[item.item_condition],
+          methods[item.refund_method]
+        ].forEach(value => {
+          row.insertCell().textContent =
+            value ?? "-";
+        });
+      }
+
+    } catch (error) {
+      historyBox.textContent = error.message;
+    }
+  }
+
+  async function searchInvoice() {
+
+    if (busy) return;
+
+    busy = true;
+
+    $("returnSearch").disabled = true;
+    itemsBox.replaceChildren();
+
+    try {
+
+      const number =
+        $("returnInvoice").value.trim();
+
+      if (!number) {
+        throw new Error("أدخل رقم الفاتورة");
+      }
+
+      message.textContent = "جاري البحث...";
+
+      const { data: invoice, error } = await db
+        .from("sales")
+        .select("id,invoice_number,total_amount")
+        .eq("invoice_number", number)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (!invoice) {
+        throw new Error("الفاتورة غير موجودة");
+      }
+
+      const {
+        data: items,
+        error: itemsError
+      } = await db
+        .from("sale_items")
+        .select("*")
+        .eq("sale_id", invoice.id);
+
+      if (itemsError) throw itemsError;
+
+      const {
+        data: returned,
+        error: returnedError
+      } = await db
+        .from("sales_returns")
+        .select("sale_item_id")
+        .eq("sale_id", invoice.id);
+
+      if (returnedError) throw returnedError;
+
+      const returnedIds = new Set(
+        (returned || []).map(
+          item => String(item.sale_item_id)
+        )
+      );
+
+      const table = makeTable(itemsBox, [
+        "الصنف",
+        "الباركود",
+        "مبلغ الإرجاع",
+        "الإجراء"
+      ]);
+
+      for (const item of items || []) {
+
+        const {
+          data: stock,
+          error: stockError
+        } = await db
+          .from("inventory_items")
+          .select("product_id,serial_number,status")
+          .eq("id", item.inventory_item_id)
+          .single();
+
+        if (stockError) throw stockError;
+
+        const {
+          data: product,
+          error: productError
+        } = await db
+          .from("products")
+          .select("name")
+          .eq("id", stock.product_id)
+          .single();
+
+        if (productError) throw productError;
+
+        const row = table.insertRow();
+
+        row.insertCell().textContent =
+          product.name;
+
+        row.insertCell().textContent =
+          stock.serial_number;
+
+        row.insertCell().textContent =
+          money(item.sale_price);
+
+        const button =
+          document.createElement("button");
+
+        const alreadyReturned =
+          returnedIds.has(String(item.id));
+
+        button.textContent = alreadyReturned
+          ? "تم الإرجاع"
+          : "إرجاع الصنف";
+
+        button.disabled =
+          alreadyReturned ||
+          stock.status !== "sold";
+
+        button.onclick = async () => {
+
+          if (busy) return;
+
+          const reason =
+            $("returnReason").value.trim();
+
+          if (!reason) {
+            alert("يرجى كتابة سبب الإرجاع");
+            return;
+          }
+
+          if (!confirm(
+            "تأكيد إرجاع الصنف بمبلغ " +
+            money(item.sale_price)
+          )) return;
+
+          busy = true;
+          button.disabled = true;
+          $("returnSearch").disabled = true;
+
+          let completed = false;
+
+          try {
+
+            const { data, error } = await db.rpc(
+              "complete_pos_return",
+              {
+                p_sale_item_id: item.id,
+                p_reason: reason,
+                p_item_condition:
+                  $("returnCondition").value,
+                p_refund_method:
+                  $("returnMethod").value
+              }
+            );
+
+            if (error) throw error;
+
+            if (!data?.success) {
+              throw new Error(
+                "تعذر تأكيد المرتجع"
+              );
+            }
+
+            completed = true;
+
+            alert(
+              "تم تسجيل المرتجع بنجاح\n" +
+              "رقم المرتجع: " +
+              data.return_number +
+              "\nالمبلغ: " +
+              money(data.refund_amount)
+            );
+
+            $("returnReason").value = "";
+
+          } catch (error) {
+
+            message.textContent = error.message;
+            alert(error.message);
+
+          } finally {
+
+            busy = false;
+            button.disabled = completed;
+            $("returnSearch").disabled = false;
+          }
+
+          if (completed) {
+            await searchInvoice();
+            await fetchHistory();
+          }
+        };
+
+        row.insertCell().appendChild(button);
+      }
+
+      message.textContent =
+        "تم العثور على الفاتورة - الإجمالي: " +
+        money(invoice.total_amount);
+
+    } catch (error) {
+
+      itemsBox.replaceChildren();
+      message.textContent = error.message;
+
+    } finally {
+
+      busy = false;
+      $("returnSearch").disabled = false;
+    }
+  }
+
+  $("returnSearch").onclick = searchInvoice;
+
+  $("returnRefresh").onclick = fetchHistory;
+
+  $("returnInvoice").onkeydown = event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      searchInvoice();
+    }
+  };
+
+  await fetchHistory();
 }
