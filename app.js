@@ -207,7 +207,11 @@ async function openPage(page) {
 
 } else if (page === "profits") {
 
-  await loadProfits();
+    await loadProfits();
+
+} else if (page === "expenses") {
+
+    await loadExpenses();
 
 } else {
     const content = $("pageContent");
@@ -3578,4 +3582,549 @@ async function loadProfits() {
   $("refreshProfits").onclick = refresh;
 
   await refresh();
+}
+
+
+// ========================================
+// إدارة المصروفات - حوامض سيلين
+// ========================================
+
+async function loadExpenses() {
+
+    const content = $("pageContent");
+
+    content.innerHTML = `
+    <div class="card" id="expensesPage">
+
+        <h2>💰 إدارة المصروفات</h2>
+        <p>تسجيل ومتابعة مصروفات المحل</p>
+
+        <div style="
+            display:grid;
+            grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+            gap:15px;
+            margin:20px 0;
+        ">
+            <div style="
+                border:1px solid #dc2626;
+                padding:20px;
+                border-radius:12px;
+                text-align:center;
+            ">
+                إجمالي المصروفات المعروضة
+                <h2 id="expenseTotal" style="color:#dc2626">
+                    0.00 ريال
+                </h2>
+            </div>
+
+            <div style="
+                border:1px solid #2563eb;
+                padding:20px;
+                border-radius:12px;
+                text-align:center;
+            ">
+                عدد المصروفات المعروضة
+                <h2 id="expenseCount" style="color:#2563eb">
+                    0
+                </h2>
+            </div>
+        </div>
+
+        <h3 id="expenseFormTitle">إضافة مصروف جديد</h3>
+
+        <form id="expenseForm">
+
+            <div style="
+                display:grid;
+                grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
+                gap:12px;
+            ">
+
+                <input id="expenseName"
+                    placeholder="اسم المصروف"
+                    required>
+
+                <input id="expenseAmount"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    placeholder="المبلغ بالريال"
+                    required>
+
+                <input id="expenseNotes"
+                    placeholder="الملاحظات">
+
+            </div>
+
+            <br>
+
+            <button type="submit" id="saveExpense">
+                تسجيل المصروف
+            </button>
+
+            <button type="button" id="cancelExpenseEdit"
+                hidden>
+                إلغاء التعديل
+            </button>
+
+        </form>
+
+        <p id="expenseMessage"></p>
+
+        <hr>
+
+        <h3>سجل المصروفات</h3>
+
+        <div style="
+            display:flex;
+            flex-wrap:wrap;
+            gap:10px;
+            margin-bottom:15px;
+        ">
+
+            <input id="expenseSearch"
+                placeholder="البحث عن مصروف">
+
+            <label>من تاريخ
+                <input type="date" id="expenseFrom">
+            </label>
+
+            <label>إلى تاريخ
+                <input type="date" id="expenseTo">
+            </label>
+
+            <button id="refreshExpenses">
+                تحديث البيانات
+            </button>
+
+            <button id="printExpenses">
+                طباعة الكشف
+            </button>
+
+        </div>
+
+        <div style="overflow-x:auto">
+
+            <table style="width:100%">
+
+                <thead>
+                    <tr>
+                        <th>الرقم</th>
+                        <th>التاريخ</th>
+                        <th>اسم المصروف</th>
+                        <th>المبلغ</th>
+                        <th>الملاحظات</th>
+                        <th>الإجراءات</th>
+                    </tr>
+                </thead>
+
+                <tbody id="expenseRows"></tbody>
+
+            </table>
+
+        </div>
+
+    </div>
+    `;
+
+    let expenses = [];
+    let filtered = [];
+    let editingId = null;
+    let busy = false;
+
+    const root = $("expensesPage");
+
+    const el = id => root.querySelector("#" + id);
+
+    const money = value =>
+        Number(value || 0).toFixed(2) + " ريال";
+
+    const dateKey = value =>
+        value
+        ? new Date(value).toLocaleDateString("en-CA", {
+            timeZone: "Asia/Riyadh",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+        })
+        : "";
+
+    function message(text, error = false) {
+
+        el("expenseMessage").textContent = text;
+
+        el("expenseMessage").style.color =
+            error ? "#dc2626" : "#16a34a";
+    }
+
+    function resetForm() {
+
+        editingId = null;
+
+        el("expenseForm").reset();
+
+        el("expenseFormTitle").textContent =
+            "إضافة مصروف جديد";
+
+        el("saveExpense").textContent =
+            "تسجيل المصروف";
+
+        el("cancelExpenseEdit").hidden = true;
+    }
+
+    function renderExpenses() {
+
+        const search = el("expenseSearch")
+            .value.trim().toLowerCase();
+
+        const from = el("expenseFrom").value;
+        const to = el("expenseTo").value;
+
+        filtered = expenses.filter(item => {
+
+            const name = String(item.expense_name || "")
+                .toLowerCase();
+
+            const notes = String(item.notes || "")
+                .toLowerCase();
+
+            const date = dateKey(item.created_at);
+
+            return (
+                (name.includes(search) ||
+                 notes.includes(search)) &&
+                (!from || date >= from) &&
+                (!to || date <= to)
+            );
+        });
+
+        const total = filtered.reduce(
+            (sum, item) => sum + Number(item.amount || 0),
+            0
+        );
+
+        el("expenseTotal").textContent = money(total);
+
+        el("expenseCount").textContent = filtered.length;
+
+        const tbody = el("expenseRows");
+
+        tbody.replaceChildren();
+
+        if (!filtered.length) {
+
+            const row = tbody.insertRow();
+            const cell = row.insertCell();
+
+            cell.colSpan = 6;
+            cell.textContent = "لا توجد مصروفات";
+
+            return;
+        }
+
+        filtered.forEach(item => {
+
+            const row = tbody.insertRow();
+
+            const values = [
+                item.id,
+                item.created_at
+                    ? new Date(item.created_at)
+                        .toLocaleString("ar-SA", {
+                            timeZone: "Asia/Riyadh",
+                            calendar: "gregory"
+                        })
+                    : "-",
+                item.expense_name,
+                money(item.amount),
+                item.notes || "-"
+            ];
+
+            values.forEach(value => {
+                row.insertCell().textContent = value;
+            });
+
+            const actions = row.insertCell();
+
+            const edit = document.createElement("button");
+
+            edit.textContent = "تعديل";
+
+            edit.onclick = () => {
+
+                if (busy) return;
+
+                editingId = item.id;
+
+                el("expenseName").value =
+                    item.expense_name;
+
+                el("expenseAmount").value =
+                    item.amount;
+
+                el("expenseNotes").value =
+                    item.notes || "";
+
+                el("expenseFormTitle").textContent =
+                    "تعديل المصروف";
+
+                el("saveExpense").textContent =
+                    "حفظ التعديل";
+
+                el("cancelExpenseEdit").hidden = false;
+
+                el("expenseName").focus();
+            };
+
+            const remove = document.createElement("button");
+
+            remove.textContent = "حذف";
+            remove.style.background = "#dc2626";
+            remove.style.margin = "4px";
+
+            remove.onclick = async () => {
+
+                if (busy) return;
+
+                if (!confirm("هل أنت متأكد من حذف المصروف؟"))
+                    return;
+
+                busy = true;
+
+                try {
+
+                    const { data, error } = await db
+                        .from("expenses")
+                        .delete()
+                        .eq("id", item.id)
+                        .select("id");
+
+                    if (error) throw error;
+
+                    if (!data?.length)
+                        throw new Error("لا توجد صلاحية للحذف");
+
+                    if (editingId === item.id)
+                        resetForm();
+
+                    await refresh();
+
+                    message("تم حذف المصروف بنجاح");
+
+                } catch (error) {
+
+                    message(error.message, true);
+
+                } finally {
+
+                    busy = false;
+                }
+            };
+
+            actions.append(edit, remove);
+        });
+    }
+
+    async function refresh() {
+
+        const rows = [];
+        let offset = 0;
+        const pageSize = 500;
+
+        while (true) {
+
+            const { data, error } = await db
+                .from("expenses")
+                .select("*")
+                .order("id", { ascending: false })
+                .range(offset, offset + pageSize - 1);
+
+            if (error) throw error;
+
+            if (!data?.length) break;
+
+            rows.push(...data);
+
+            offset += data.length;
+        }
+
+        expenses = rows;
+
+        renderExpenses();
+    }
+
+    el("expenseForm").onsubmit = async event => {
+
+        event.preventDefault();
+
+        if (busy) return;
+
+        const name = el("expenseName").value.trim();
+
+        const amount = Number(
+            el("expenseAmount").value
+        );
+
+        const notes = el("expenseNotes").value.trim();
+
+        if (!name || !Number.isFinite(amount) || amount <= 0) {
+
+            message("أدخل اسم المصروف ومبلغًا صحيحًا", true);
+
+            return;
+        }
+
+        busy = true;
+
+        el("saveExpense").disabled = true;
+
+        try {
+
+            const payload = {
+                expense_name: name,
+                amount: amount,
+                notes: notes || null
+            };
+
+            const query = editingId !== null
+
+                ? db.from("expenses")
+                    .update(payload)
+                    .eq("id", editingId)
+
+                : db.from("expenses")
+                    .insert(payload);
+
+            const { data, error } = await query.select("id");
+
+            if (error) throw error;
+
+            if (!data?.length)
+                throw new Error("لم يتم حفظ المصروف");
+
+            resetForm();
+
+            await refresh();
+
+            message("تم حفظ المصروف بنجاح");
+
+        } catch (error) {
+
+            message(error.message, true);
+
+        } finally {
+
+            busy = false;
+
+            el("saveExpense").disabled = false;
+        }
+    };
+
+    el("cancelExpenseEdit").onclick = resetForm;
+
+    el("expenseSearch").oninput = renderExpenses;
+
+    el("expenseFrom").onchange = renderExpenses;
+
+    el("expenseTo").onchange = renderExpenses;
+
+    el("refreshExpenses").onclick = async () => {
+
+        if (busy) return;
+
+        busy = true;
+
+        try {
+
+            await refresh();
+
+            message("تم تحديث البيانات");
+
+        } catch (error) {
+
+            message(error.message, true);
+
+        } finally {
+
+            busy = false;
+        }
+    };
+
+    el("printExpenses").onclick = () => {
+
+        const win = window.open("", "_blank");
+
+        if (!win) {
+
+            message("يرجى السماح بالنوافذ المنبثقة", true);
+
+            return;
+        }
+
+        win.document.write(`
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+                <meta charset="UTF-8">
+                <title>كشف المصروفات</title>
+                <style>
+                    body{
+                        font-family:Arial;
+                        padding:25px;
+                    }
+                    h1,h2,p{text-align:center}
+                    table{
+                        width:100%;
+                        border-collapse:collapse;
+                    }
+                    th,td{
+                        border:1px solid #aaa;
+                        padding:10px;
+                        text-align:center;
+                    }
+                    th{background:#eee}
+                </style>
+            </head>
+            <body>
+                <h1>حوامض سيلين</h1>
+                <h2>كشف المصروفات</h2>
+                <p id="printTotal"></p>
+                <div id="printTable"></div>
+            </body>
+            </html>
+        `);
+
+        win.document.close();
+
+        const table = root.querySelector("table")
+            .cloneNode(true);
+
+        table.querySelectorAll("tr").forEach(row => {
+
+            if (row.cells.length === 6)
+                row.deleteCell(5);
+            else if (row.cells.length === 1)
+                row.cells[0].colSpan = 5;
+        });
+
+        win.document.getElementById("printTotal")
+            .textContent =
+            "إجمالي المصروفات: " +
+            el("expenseTotal").textContent;
+
+        win.document.getElementById("printTable")
+            .appendChild(table);
+
+        win.focus();
+        win.print();
+    };
+
+    try {
+
+        await refresh();
+
+    } catch (error) {
+
+        message(error.message, true);
+    }
 }
