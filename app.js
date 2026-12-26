@@ -364,6 +364,107 @@ async function loadDashboard() {
       true
     );
   }
+await loadDashboardCharts();
+}
+
+async function loadDashboardCharts() {
+  const grid = document.querySelector(
+    "#pageContent .stats-grid"
+  );
+
+  if (!grid) return;
+
+  document.getElementById("dashboardCharts")?.remove();
+
+  const panel = document.createElement("div");
+  panel.id = "dashboardCharts";
+  panel.className = "panel";
+  panel.innerHTML = `
+    <h2>📊 تحليل المبيعات والأرباح</h2>
+    <p>الأداء المالي خلال آخر 7 أيام</p>
+    <div id="salesChartContent">جاري تحميل البيانات...</div>
+  `;
+
+  grid.after(panel);
+
+  try {
+    const days = Array.from({ length: 7 }, (_, i) =>
+      new Date(Date.now() - (6 - i) * 86400000)
+        .toLocaleDateString("en-CA", {
+          timeZone: "Asia/Riyadh"
+        })
+    );
+
+    const { data, error } = await db
+      .from("daily_sales")
+      .select("sale_date,revenue,gross_profit")
+      .gte("sale_date", days[0])
+      .lte("sale_date", days[6])
+      .order("sale_date");
+
+    if (error) throw error;
+
+    const rows = days.map(day => {
+      const row = (data || []).find(
+        r => r.sale_date === day
+      );
+
+      return {
+        day,
+        sales: Number(row?.revenue || 0),
+        profit: Number(row?.gross_profit || 0)
+      };
+    });
+
+    const max = Math.max(
+      1,
+      ...rows.flatMap(r => [
+        Math.abs(r.sales),
+        Math.abs(r.profit)
+      ])
+    );
+
+    const chart = panel.querySelector(
+      "#salesChartContent"
+    );
+
+    chart.innerHTML = rows.map(r => `
+      <div style="margin:20px 0">
+        <strong>${r.day}</strong>
+
+        <div style="margin:8px 0">
+          المبيعات: ${r.sales.toFixed(2)} ريال
+        </div>
+
+        <div style="background:#edf2ef;border-radius:8px">
+          <div style="
+            width:${Math.abs(r.sales) / max * 100}%;
+            height:16px;
+            background:#218c60;
+            border-radius:8px">
+          </div>
+        </div>
+
+        <div style="margin:8px 0">
+          إجمالي الربح: ${r.profit.toFixed(2)} ريال
+        </div>
+
+        <div style="background:#edf2ef;border-radius:8px">
+          <div style="
+            width:${Math.abs(r.profit) / max * 100}%;
+            height:16px;
+            background:${r.profit < 0 ? "#dc2626" : "#c5a059"};
+            border-radius:8px">
+          </div>
+        </div>
+      </div>
+    `).join("");
+
+  } catch (error) {
+    panel.querySelector("#salesChartContent")
+      .textContent = "تعذر تحميل الرسم البياني: " +
+      error.message;
+  }
 }
 
 // تسجيل الخروج
