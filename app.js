@@ -438,147 +438,850 @@ async function loadSuppliers() {
 
 // إدارة مناديب الموردين
 
+
 async function loadRepresentatives() {
 
+  const admin = currentProfile?.role === "admin";
+
   $("pageContent").innerHTML = `
-    <h2>إدارة مناديب الموردين</h2>
+  <section id="repPanel" dir="rtl">
+
+  <style>
+    #repPanel {
+      color: #164e3b;
+      font-family: Tahoma, Arial;
+    }
+
+    #repPanel .panel {
+      background: white;
+      padding: 24px;
+      border-radius: 16px;
+      border: 1px solid #dce7e1;
+      margin: 18px 0;
+      box-shadow: 0 4px 15px #00000008;
+    }
+
+    #repPanel .fields {
+      display: grid;
+      grid-template-columns: repeat(
+        auto-fit, minmax(220px, 1fr)
+      );
+      gap: 18px;
+    }
+
+    #repPanel input,
+    #repPanel select {
+      width: 100%;
+      padding: 12px;
+      margin-top: 8px;
+      border: 1px solid #ccdcd3;
+      border-radius: 9px;
+      box-sizing: border-box;
+    }
+
+    #repPanel button {
+      background: #146047;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      margin: 5px;
+      cursor: pointer;
+    }
+
+    #repPanel button:hover {
+      opacity: .85;
+    }
+
+    #repPanel button:disabled {
+      opacity: .5;
+      cursor: wait;
+    }
+
+    #repPanel .danger {
+      background: #c62828;
+    }
+
+    #repPanel .gold {
+      background: #a67b28;
+    }
+
+    #repPanel .blue {
+      background: #2563eb;
+    }
+
+    #repPanel table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 18px;
+    }
+
+    #repPanel th {
+      background: #164e3b;
+      color: white;
+    }
+
+    #repPanel td,
+    #repPanel th {
+      padding: 13px;
+      border-bottom: 1px solid #ddd;
+      text-align: center;
+    }
+
+    #repPanel .stats {
+      display: grid;
+      grid-template-columns: repeat(
+        auto-fit, minmax(150px, 1fr)
+      );
+      gap: 15px;
+    }
+
+    #repPanel .stat {
+      background: #f0f7f3;
+      border-radius: 12px;
+      padding: 20px;
+      text-align: center;
+      border-right: 4px solid #146047;
+    }
+  </style>
+
+  <h2>إدارة مناديب الموردين</h2>
+
+  <div class="panel" ${admin ? "" : "hidden"}>
 
     <form id="repForm">
 
-      <label>اسم المورد</label>
-      <select id="repSupplier" required>
-        <option value="">اختر المورد</option>
-      </select>
+      <h3 id="repTitle">إضافة مندوب جديد</h3>
 
-      <label>اسم المندوب</label>
-      <input id="repName" required>
+      <div class="fields">
 
-      <label>رقم الجوال</label>
-      <input id="repPhone" type="tel">
+        <label>
+          اسم المورد
+          <select name="supplier_id" required>
+            <option value="">اختر المورد</option>
+          </select>
+        </label>
 
-      <label>الملاحظات</label>
-      <input id="repNotes">
+        <label>
+          اسم المندوب
+          <input name="full_name" required>
+        </label>
 
-      <button type="submit">حفظ المندوب</button>
+        <label>
+          رقم الجوال
+          <input name="phone" type="tel">
+        </label>
+
+        <label>
+          الملاحظات
+          <input name="notes">
+        </label>
+
+      </div>
+
+      <br>
+
+      <button type="submit">
+        حفظ المندوب
+      </button>
+
+      <button type="button" id="repCancel">
+        إلغاء التعديل
+      </button>
 
     </form>
 
-    <hr>
+  </div>
+
+  <div class="panel">
 
     <h3>قائمة المناديب</h3>
 
-    <table style="width:100%">
-      <thead>
-        <tr>
-          <th>اسم المندوب</th>
-          <th>المورد</th>
-          <th>الجوال</th>
-          <th>الملاحظات</th>
-        </tr>
-      </thead>
-      <tbody id="repsTable"></tbody>
-    </table>
+    <input id="repSearch"
+      placeholder="البحث باسم المندوب أو المورد أو الجوال">
+
+    <div style="overflow:auto">
+
+      <table>
+
+        <thead>
+          <tr>
+            <th>اسم المندوب</th>
+            <th>المورد</th>
+            <th>الجوال</th>
+            <th>الملاحظات</th>
+            <th>الحالة</th>
+            <th>الإجراءات</th>
+          </tr>
+        </thead>
+
+        <tbody id="repsTable"></tbody>
+
+      </table>
+
+    </div>
+
+  </div>
+
+  <div class="panel" id="repInvoices" hidden></div>
+
+  </section>
   `;
 
+  const root = $("repPanel");
   const form = $("repForm");
+  const rows = $("repsTable");
+  const box = $("repInvoices");
 
-  const { data: suppliers, error: supplierError } =
-    await db.from("suppliers").select("id,name");
+  let editing = null;
+  let busy = false;
+  let reps = [];
+  let suppliers = [];
 
-  if (!form.isConnected) return;
+  const money = n => Number(n || 0).toFixed(2);
 
-  if (supplierError) {
-    notify(supplierError.message, true);
-    return;
-  }
+  async function fetchAll(make) {
 
-  for (const s of suppliers || []) {
+    let result = [];
 
-    $("repSupplier").add(
-      new Option(s.name, s.id)
-    );
+    for (let i = 0; ; i += 500) {
 
-  }
-
-  form.onsubmit = async (e) => {
-
-    e.preventDefault();
-
-    const button = form.querySelector("button");
-    button.disabled = true;
-
-    try {
-
-      const full_name = $("repName").value.trim();
-
-      if (!full_name) {
-        throw new Error("أدخل اسم المندوب");
-      }
-
-      const { error } = await db
-        .from("representatives")
-        .insert({
-          supplier_id: $("repSupplier").value,
-          full_name,
-          phone: $("repPhone").value.trim(),
-          notes: $("repNotes").value.trim()
-        });
+      const { data, error } =
+        await make().range(i, i + 499);
 
       if (error) throw error;
 
-      notify("تم حفظ المندوب بنجاح");
+      result.push(...data);
 
-      if (form.isConnected) {
-        await loadRepresentatives();
+      if (data.length < 500) return result;
+    }
+  }
+
+  function supplierName(id) {
+
+    return suppliers.find(
+      s => String(s.id) === String(id)
+    )?.name || "—";
+  }
+
+  function button(parent, label, fn, cls = "") {
+
+    const b = document.createElement("button");
+
+    b.type = "button";
+    b.textContent = label;
+    b.className = cls;
+    b.onclick = fn;
+
+    parent.append(b);
+
+    return b;
+  }
+
+  function reset() {
+
+    editing = null;
+
+    form.reset();
+
+    $("repTitle").textContent =
+      "إضافة مندوب جديد";
+  }
+
+  function print(title, headers, data) {
+
+    const w = window.open("", "_blank");
+
+    if (!w) {
+      return notify(
+        "اسمح بالنوافذ المنبثقة للطباعة", true
+      );
+    }
+
+    const d = w.document;
+
+    d.documentElement.dir = "rtl";
+    d.documentElement.lang = "ar";
+    d.title = title;
+
+    const style = d.createElement("style");
+
+    style.textContent = `
+      body {
+        font-family: Tahoma, Arial;
+        padding: 30px;
+        color: #164e3b;
       }
 
-    } catch (error) {
+      h1 {
+        text-align: center;
+        border-bottom: 3px solid #a67b28;
+        padding: 15px;
+      }
 
-      notify(error.message, true);
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 25px;
+      }
+
+      td, th {
+        border: 1px solid #aaa;
+        padding: 12px;
+        text-align: center;
+      }
+
+      th {
+        background: #e5eee8;
+      }
+    `;
+
+    d.head.append(style);
+
+    const h = d.createElement("h1");
+    h.textContent = "حوامض سيلين";
+    d.body.append(h);
+
+    const sub = d.createElement("h2");
+    sub.textContent = title;
+    d.body.append(sub);
+
+    const date = d.createElement("p");
+    date.textContent =
+      new Date().toLocaleString("ar-SA");
+    d.body.append(date);
+
+    const table = d.createElement("table");
+
+    const head = table.insertRow();
+
+    headers.forEach(value => {
+
+      const th = d.createElement("th");
+      th.textContent = value;
+      head.append(th);
+
+    });
+
+    data.forEach(values => {
+
+      const row = table.insertRow();
+
+      values.forEach(value => {
+
+        row.insertCell().textContent =
+          value ?? "—";
+
+      });
+    });
+
+    d.body.append(table);
+
+    const footer = d.createElement("p");
+
+    footer.textContent =
+      "توقيع المسؤول: ................";
+
+    d.body.append(footer);
+
+    w.focus();
+    w.print();
+  }
+
+  async function invoices(rep) {
+
+    box.hidden = false;
+    box.textContent = "جاري تحميل الفواتير...";
+
+    const token = Symbol();
+
+    box.token = token;
+
+    try {
+
+      const purchases = await fetchAll(
+        () => db.from("purchases")
+          .select("*")
+          .eq("representative_id", rep.id)
+          .order("id")
+      );
+
+      const payments = [];
+
+      for (const p of purchases) {
+
+        const list = await fetchAll(
+          () => db.from("supplier_payments")
+            .select("*")
+            .eq("purchase_id", p.id)
+            .order("id")
+        );
+
+        payments.push(...list);
+      }
+
+      if (!box.isConnected ||
+          box.token !== token) return;
+
+      box.replaceChildren();
+
+      const h = document.createElement("h3");
+
+      h.textContent =
+        "فواتير المندوب: " + rep.full_name;
+
+      box.append(h);
+
+      const total = purchases.reduce(
+        (a, p) => a +
+        Math.round(Number(p.total_amount) * 100), 0
+      );
+
+      const paid = payments.reduce(
+        (a, p) => a +
+        Math.round(Number(p.amount) * 100), 0
+      );
+
+      const stats = document.createElement("div");
+
+      stats.className = "stats";
+
+      [
+        ["عدد الفواتير", purchases.length],
+        ["إجمالي الفواتير", money(total / 100)],
+        ["المدفوع المرتبط", money(paid / 100)],
+        ["المتبقي", money((total - paid) / 100)]
+      ].forEach(([label, value]) => {
+
+        const card = document.createElement("div");
+
+        card.className = "stat";
+
+        const text = document.createElement("div");
+        text.textContent = label;
+
+        const amount = document.createElement("h2");
+        amount.textContent = value;
+
+        card.append(text, amount);
+        stats.append(card);
+
+      });
+
+      box.append(stats);
+
+      const headers = [
+        "رقم العملية",
+        "رقم فاتورة المورد",
+        "التاريخ",
+        "الإجمالي",
+        "المدفوع",
+        "المتبقي"
+      ];
+
+      const vals = purchases.map(p => {
+
+        const amount = payments.filter(
+          x => String(x.purchase_id) === String(p.id)
+        ).reduce(
+          (a, x) => a +
+          Math.round(Number(x.amount) * 100), 0
+        );
+
+        return [
+          p.id,
+          p.invoice_number || "—",
+          p.created_at
+            ? new Date(p.created_at)
+                .toLocaleDateString("ar-SA")
+            : "—",
+          money(p.total_amount),
+          money(amount / 100),
+          money(
+            (Math.round(Number(p.total_amount) * 100)
+              - amount) / 100
+          )
+        ];
+      });
+
+      const table = document.createElement("table");
+
+      const head = table.insertRow();
+
+      [...headers, "الإجراءات"].forEach(x => {
+
+        const th = document.createElement("th");
+        th.textContent = x;
+        head.append(th);
+
+      });
+
+      vals.forEach((v, i) => {
+
+        const row = table.insertRow();
+
+        v.forEach(x => {
+          row.insertCell().textContent = x;
+        });
+
+        const cell = row.insertCell();
+
+        button(cell, "طباعة الفاتورة", () => {
+
+          print(h.textContent, headers, [v]);
+
+        }, "gold");
+
+        if (admin && Number(v[5]) > 0) {
+
+          const payButton = button(
+            cell,
+            "تسجيل دفعة",
+            async () => {
+
+              if (busy) return;
+
+              const input = prompt(
+                "أدخل مبلغ الدفعة بالريال"
+              );
+
+              if (input === null) return;
+
+              const amount = Number(input);
+
+              if (!Number.isFinite(amount) ||
+                  amount <= 0 ||
+                  amount > Number(v[5]) ||
+                  Math.abs(
+                    amount * 100 -
+                    Math.round(amount * 100)
+                  ) > 0.000001) {
+
+                return notify(
+                  "مبلغ الدفعة غير صحيح", true
+                );
+              }
+
+              busy = true;
+              payButton.disabled = true;
+
+              try {
+
+                const { error } = await db.rpc(
+                  "record_rep_payment",
+                  {
+                    p_purchase_id: purchases[i].id,
+                    p_amount: amount
+                  }
+                );
+
+                if (error) throw error;
+
+                notify("تم تسجيل الدفعة بنجاح");
+
+                if (box.isConnected &&
+                    box.token === token) {
+
+                  await invoices(rep);
+                }
+
+              } catch (e) {
+
+                notify(e.message, true);
+
+              } finally {
+
+                busy = false;
+                payButton.disabled = false;
+              }
+            },
+            "blue"
+          );
+        }
+      });
+
+      const wrap = document.createElement("div");
+
+      wrap.style.overflow = "auto";
+      wrap.append(table);
+      box.append(wrap);
+
+      button(box, "طباعة كشف الفواتير", () => {
+
+        print(h.textContent, headers, vals);
+
+      }, "gold");
+
+      button(box, "إغلاق", () => {
+
+        box.token = Symbol();
+        box.hidden = true;
+
+      });
+
+      if (!vals.length) {
+
+        box.append("لا توجد فواتير مسجلة.");
+
+      }
+
+      box.scrollIntoView({ behavior: "smooth" });
+
+    } catch (e) {
+
+      if (box.isConnected &&
+          box.token === token) {
+
+        box.textContent = e.message;
+      }
+    }
+  }
+
+  function render() {
+
+    rows.replaceChildren();
+
+    const q = $("repSearch")
+      .value.trim().toLowerCase();
+
+    const list = reps.filter(r => [
+
+      r.full_name,
+      r.phone,
+      supplierName(r.supplier_id)
+
+    ].some(x =>
+      String(x || "").toLowerCase().includes(q)
+    ));
+
+    for (const r of list) {
+
+      const row = rows.insertRow();
+
+      [
+        r.full_name,
+        supplierName(r.supplier_id),
+        r.phone,
+        r.notes,
+        r.is_active ? "نشط" : "معطل"
+
+      ].forEach(x => {
+
+        row.insertCell().textContent = x || "—";
+
+      });
+
+      const cell = row.insertCell();
+
+      if (admin) {
+
+        button(cell, "تعديل", () => {
+
+          if (busy) return;
+
+          editing = r.id;
+
+          for (const k of [
+            "supplier_id",
+            "full_name",
+            "phone",
+            "notes"
+          ]) {
+
+            form.elements.namedItem(k).value =
+              r[k] ?? "";
+          }
+
+          $("repTitle").textContent =
+            "تعديل بيانات المندوب";
+
+          form.scrollIntoView({
+            behavior: "smooth"
+          });
+
+        }, "blue");
+
+        button(
+          cell,
+          r.is_active ? "تعطيل" : "استعادة",
+          async () => {
+
+            if (busy || !confirm(
+              "هل تريد تغيير حالة المندوب؟"
+            )) return;
+
+            busy = true;
+
+            try {
+
+              const { error } = await db
+                .from("representatives")
+                .update({
+                  is_active: !r.is_active
+                })
+                .eq("id", r.id)
+                .select("id")
+                .single();
+
+              if (error) throw error;
+
+              notify("تم تحديث حالة المندوب");
+
+              if (root.isConnected) {
+                await refresh();
+              }
+
+            } catch (e) {
+
+              notify(e.message, true);
+
+            } finally {
+
+              busy = false;
+            }
+
+          }, "danger"
+        );
+
+        if (r.is_active) {
+
+          button(cell, "استلام بضاعة", async () => {
+
+            await openPage("purchases");
+
+            if ($("purchaseSupplier") &&
+                $("purchaseRep")) {
+
+              $("purchaseSupplier").value =
+                r.supplier_id ?? "";
+
+              $("purchaseSupplier").onchange?.();
+
+              $("purchaseRep").value = r.id;
+            }
+
+          });
+        }
+      }
+
+      button(cell, "الفواتير والدفعات", () => {
+
+        invoices(r);
+
+      }, "gold");
+
+      button(cell, "طباعة", () => {
+
+        print(
+          "بيانات المندوب",
+          ["الاسم", "المورد", "الجوال", "الحالة"],
+          [[
+            r.full_name,
+            supplierName(r.supplier_id),
+            r.phone,
+            r.is_active ? "نشط" : "معطل"
+          ]]
+        );
+
+      });
+    }
+  }
+
+  async function refresh() {
+
+    reps = await fetchAll(
+      () => db.from("representatives")
+        .select("*")
+        .order("id", { ascending: false })
+    );
+
+    if (root.isConnected) render();
+  }
+
+  $("repSearch").oninput = render;
+  $("repCancel").onclick = reset;
+
+  form.onsubmit = async e => {
+
+    e.preventDefault();
+
+    if (!admin || busy) return;
+
+    busy = true;
+
+    try {
+
+      const p = Object.fromEntries(
+        new FormData(form)
+      );
+
+      p.full_name = p.full_name.trim();
+
+      if (!p.full_name) {
+        throw Error("أدخل اسم المندوب");
+      }
+
+      if (!p.supplier_id) {
+        throw Error("اختر المورد");
+      }
+
+      const query = editing === null
+
+        ? db.from("representatives").insert(p)
+
+        : db.from("representatives")
+            .update(p)
+            .eq("id", editing);
+
+      const { error } = await query
+        .select("id")
+        .single();
+
+      if (error) throw error;
+
+      notify("تم حفظ بيانات المندوب بنجاح");
+
+      if (root.isConnected) {
+
+        reset();
+        await refresh();
+      }
+
+    } catch (e) {
+
+      notify(e.message, true);
 
     } finally {
 
-      button.disabled = false;
-
+      busy = false;
     }
   };
 
-  const table = $("repsTable");
+  try {
 
-  const { data, error } = await db
-    .from("representatives")
-    .select("*")
-    .order("id", { ascending: false });
-
-  if (error) {
-    notify(error.message, true);
-    return;
-  }
-
-  for (const r of data || []) {
-
-    const supplier = (suppliers || []).find(
-      s => s.id === r.supplier_id
+    suppliers = await fetchAll(
+      () => db.from("suppliers")
+        .select("id,name")
+        .order("id")
     );
 
-    const row = table.insertRow();
+    if (!root.isConnected) return;
 
-    [
-      r.full_name,
-      supplier?.name,
-      r.phone,
-      r.notes
-    ].forEach(value => {
+    suppliers.forEach(s => {
 
-      row.insertCell().textContent = value || "—";
+      form.elements.namedItem("supplier_id")
+        .add(new Option(s.name, s.id));
 
     });
+
+    await refresh();
+
+  } catch (e) {
+
+    notify(e.message, true);
   }
 }
 
-// استلام البضاعة
-
-async function loadPurchases() {
 
   if (currentProfile?.role !== "admin") {
 
@@ -653,7 +1356,8 @@ async function loadPurchases() {
       .select("id,name"),
 
     db.from("representatives")
-      .select("id,full_name,supplier_id")
+    .select("id,full_name,supplier_id")
+.eq("is_active", true)
 
   ]);
 
