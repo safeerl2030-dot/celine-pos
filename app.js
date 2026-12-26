@@ -1282,7 +1282,7 @@ async function loadRepresentatives() {
   }
 }
 
-
+async function loadPurchases() {
   if (currentProfile?.role !== "admin") {
 
     $("pageContent").textContent =
