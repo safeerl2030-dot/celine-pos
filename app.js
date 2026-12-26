@@ -212,6 +212,25 @@ async function openPage(page) {
 // تحميل عدد الأصناف الناقصة
 
 async function loadDashboard() {
+    async function fetchAll(queryBuilder) {
+    const rows = [];
+    const pageSize = 500;
+    let offset = 0;
+
+    while (true) {
+      const { data, error } = await queryBuilder()
+        .range(offset, offset + pageSize - 1);
+
+      if (error) throw error;
+
+      if (!data || data.length === 0) break;
+
+      rows.push(...data);
+      offset += data.length;
+    }
+
+    return rows;
+  }
   const set = (id, value) => {
     const el = $(id);
     if (el) el.textContent = value;
