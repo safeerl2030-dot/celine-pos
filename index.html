@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>حوامض سيلين | المبيعات والمخزون</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+</head>
+
+<body>
+
+<section id="loginPage" class="login-page">
+
+  <div class="login-box">
+
+    <div class="logo">CELINE</div>
+
+    <h1>حوامض سيلين</h1>
+    <p>نظام إدارة المبيعات والمخزون</p>
+
+    <form id="loginForm">
+
+      <label>البريد الإلكتروني</label>
+      <input
+        type="email"
+        id="email"
+        placeholder="البريد الإلكتروني"
+        required
+      >
+
+      <label>كلمة المرور</label>
+      <input
+        type="password"
+        id="password"
+        placeholder="كلمة المرور"
+        required
+      >
+
+      <button type="submit" id="loginButton">
+        تسجيل الدخول
+      </button>
+
+    </form>
+
+    <p id="loginMessage" role="status"></p>
+
+    <small>جميع الحقوق محفوظة - حوامض سيلين</small>
+
+  </div>
+
+</section>
+
+<section id="appPage" hidden>
+
+  <aside class="sidebar">
+
+    <div class="brand">
+      <h2>حوامض سيلين</h2>
+      <p>CELINE POS SYSTEM</p>
+    </div>
+
+    <nav id="menu">
+
+      <button data-page="dashboard">🏠 الرئيسية</button>
+
+      <button data-page="pos">🛒 الكاشير والمبيعات</button>
+
+      <button data-page="products">📦 إدارة الأصناف</button>
+
+      <button data-page="purchases">📥 استلام البضاعة</button>
+
+      <button data-page="barcode">🏷️ إصدار الباركود</button>
+
+      <button data-page="inventory">🏬 إدارة المخزون</button>
+
+      <button data-page="suppliers">🚚 الموردون</button>
+
+      <button data-page="representatives">👥 المناديب</button>
+
+      <button data-page="invoices">🧾 الفواتير</button>
+
+      <button data-page="returns">↩️ المرتجعات</button>
+
+      <button data-page="payments">💳 دفعات الموردين</button>
+
+      <button data-page="expenses">💰 المصروفات</button>
+
+      <button data-page="profits">📈 الأرباح والخسائر</button>
+
+      <button data-page="reports">📊 التقارير</button>
+
+      <button data-page="alerts">🔔 التنبيهات</button>
+
+      <button data-page="users">👤 المستخدمون</button>
+
+      <button data-page="settings">⚙️ الإعدادات</button>
+
+    </nav>
+
+    <button id="logoutButton" class="logout">
+      تسجيل الخروج
+    </button>
+
+  </aside>
+
+  <main class="main-content">
+
+    <header class="topbar">
+
+      <div>
+        <h2 id="pageTitle">لوحة التحكم</h2>
+        <span id="currentDate"></span>
+      </div>
+
+      <div id="userInfo">
+        مدير المحل
+      </div>
+
+    </header>
+
+    <div id="notification" role="status"></div>
+
+    <section id="pageContent">
+
+      <h2>مرحباً بك في حوامض سيلين</h2>
+
+      <div class="stats-grid">
+
+        <div class="stat-card green">
+          <h3>مبيعات اليوم</h3>
+          <strong id="todaySales">—</strong>
+        </div>
+
+        <div class="stat-card blue">
+          <h3>عدد القطع المتوفرة</h3>
+          <strong id="stockCount">—</strong>
+        </div>
+
+        <div class="stat-card purple">
+          <h3>صافي الأرباح</h3>
+          <strong id="netProfit">—</strong>
+        </div>
+
+        <div class="stat-card orange">
+          <h3>مستحقات الموردين</h3>
+          <strong id="supplierBalance">—</strong>
+        </div>
+
+        <div class="stat-card red">
+          <h3>المصروفات</h3>
+          <strong id="expensesTotal">—</strong>
+        </div>
+
+        <div class="stat-card blue">
+          <h3>قيمة المخزون</h3>
+          <strong id="stockValue">—</strong>
+        </div>
+
+        <div class="stat-card orange">
+          <h3>الأصناف الناقصة</h3>
+          <strong id="lowStockCount">—</strong>
+        </div>
+
+        <div class="stat-card green">
+          <h3>عدد الفواتير</h3>
+          <strong id="invoiceCount">—</strong>
+        </div>
+
+      </div>
+
+    </section>
+
+    <footer>
+      حوامض سيلين | نظام المبيعات والمخزون
+    </footer>
+
+  </main>
+
+</section>
+
+<script src="supabase.js"></script>
+<script src="barcode.js"></script>
+<script src="app.js"></script>
+
+</body>
+</html>
