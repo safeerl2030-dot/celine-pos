@@ -2594,6 +2594,7 @@ async function loadPOS() {
     $("posTotal").textContent = cart
       .reduce((sum, item) => sum + item.price, 0)
       .toFixed(2);
+    $("posCheckout").disabled = cart.length === 0;
   }
 
   async function addItem() {
@@ -2703,7 +2704,74 @@ async function loadPOS() {
       input.focus();
     }
   }
+const checkoutButton = $("posCheckout");
 
+checkoutButton.onclick = async () => {
+    if (!cart.length || checkoutButton.disabled) return;
+
+    const paymentMethod = $("posPayment").value;
+
+    if (!["cash", "card"].includes(paymentMethod)) {
+        alert("اختر الدفع نقدي أو شبكة");
+        return;
+    }
+
+    if ($("posAdd").disabled) return;
+
+    if (!confirm("هل تريد إتمام عملية البيع؟")) return;
+
+    checkoutButton.disabled = true;
+    $("posAdd").disabled = true;
+    $("posClear").disabled = true;
+    $("posPayment").disabled = true;
+
+    const cartBox = $("posCart");
+    cartBox.inert = true;
+
+    checkoutButton.textContent = "جاري حفظ الفاتورة...";
+
+    try {
+        const { data, error } = await db.rpc(
+            "complete_pos_sale",
+            {
+                p_item_ids: cart.map(item => item.id),
+                p_payment_method: paymentMethod
+            }
+        );
+
+        if (error) throw error;
+
+        if (!data?.success) {
+            throw new Error("تعذر تأكيد عملية البيع");
+        }
+
+        cart.length = 0;
+        renderCart();
+
+        $("posMessage").textContent =
+            "تم البيع بنجاح - رقم الفاتورة: " +
+            data.invoice_number;
+
+        alert(
+            "تم حفظ الفاتورة بنجاح\n" +
+            "الإجمالي: " +
+            Number(data.total_amount).toFixed(2) +
+            " ريال"
+        );
+
+    } catch (error) {
+        $("posMessage").textContent = error.message;
+        alert("تعذر تأكيد البيع: " + error.message);
+    } finally {
+        checkoutButton.textContent = "إتمام البيع";
+        checkoutButton.disabled = cart.length === 0;
+        $("posAdd").disabled = false;
+        $("posClear").disabled = false;
+        $("posPayment").disabled = false;
+        cartBox.inert = false;
+        $("posBarcode").focus();
+    }
+};
   $("posAdd").onclick = addItem;
 
   $("posBarcode").onkeydown = event => {
