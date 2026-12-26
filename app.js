@@ -173,7 +173,11 @@ async function openPage(page) {
 
     await loadDashboard();
 
-  } else {
+  } else if (page === "products") {
+
+  await loadProducts();
+
+} else {
 
     const content = $("pageContent");
     content.replaceChildren();
@@ -271,3 +275,230 @@ async function initialize() {
 }
 
 initialize();
+// إدارة الأصناف
+
+async function loadProducts() {
+
+  $("pageContent").innerHTML = `
+    <h2>إدارة الأصناف</h2>
+
+    <form id="productForm">
+
+      <label>اسم الصنف</label>
+      <input id="productName" required>
+
+      <label>التصنيف</label>
+      <input id="productCategory">
+
+      <label>الباركود</label>
+      <input id="productBarcode">
+
+      <label>نوع الباركود</label>
+      <select id="productBarcodeType">
+        <option value="standard">باركود قياسي</option>
+        <option value="serial">باركود تسلسلي</option>
+      </select>
+
+      <label>سعر الشراء</label>
+      <input id="productPurchasePrice"
+        type="number" min="0" step="0.01" required>
+
+      <label>سعر البيع</label>
+      <input id="productSalePrice"
+        type="number" min="0" step="0.01" required>
+
+      <label>الحد الأدنى للمخزون</label>
+      <input id="productMinStock"
+        type="number" min="0" value="5" required>
+
+      <button type="submit">
+        حفظ الصنف
+      </button>
+
+    </form>
+
+    <hr>
+
+    <h3>قائمة الأصناف</h3>
+
+    <input id="productSearch"
+      placeholder="البحث بالاسم أو الباركود">
+
+    <div style="overflow-x:auto">
+
+      <table style="width:100%">
+        <thead>
+          <tr>
+            <th>اسم الصنف</th>
+            <th>التصنيف</th>
+            <th>الباركود</th>
+            <th>سعر الشراء</th>
+            <th>سعر البيع</th>
+            <th>الحد الأدنى</th>
+            <th>الحالة</th>
+          </tr>
+        </thead>
+
+        <tbody id="productsTable"></tbody>
+
+      </table>
+
+    </div>
+  `;
+
+  $("productForm").addEventListener(
+    "submit", saveProduct
+  );
+
+  $("productSearch").addEventListener(
+    "input", fetchProducts
+  );
+
+  await fetchProducts();
+}
+
+
+// حفظ الصنف
+
+async function saveProduct(e) {
+
+  e.preventDefault();
+
+  const button = e.currentTarget
+    .querySelector("button");
+
+  button.disabled = true;
+
+  const product = {
+
+    name: $("productName").value.trim(),
+
+    category:
+      $("productCategory").value.trim() || null,
+
+    barcode:
+      $("productBarcode").value.trim() || null,
+
+    barcode_type:
+      $("productBarcodeType").value,
+
+    purchase_price:
+      Number($("productPurchasePrice").value),
+
+    sale_price:
+      Number($("productSalePrice").value),
+
+    min_stock:
+      Number($("productMinStock").value),
+
+    is_active: true
+
+  };
+
+  try {
+
+    if (!product.name) {
+      throw new Error("أدخل اسم الصنف");
+    }
+
+    const { error } = await db
+      .from("products")
+      .insert(product);
+
+    if (error) throw error;
+
+    notify("تم حفظ الصنف بنجاح");
+
+    if ($("productForm")) {
+      $("productForm").reset();
+      await fetchProducts();
+    }
+
+  } catch (error) {
+
+    notify(
+      "تعذر حفظ الصنف: " + error.message,
+      true
+    );
+
+  } finally {
+
+    button.disabled = false;
+
+  }
+
+}
+
+
+// عرض الأصناف والبحث
+
+async function fetchProducts() {
+
+  const table = $("productsTable");
+
+  if (!table) return;
+
+  const search = $("productSearch")
+    .value.trim().toLowerCase();
+
+  try {
+
+    const { data, error } = await db
+      .from("products")
+      .select("*")
+      .order("id", { ascending: false });
+
+    if (error) throw error;
+
+    const products = (data || []).filter(p =>
+      String(p.name || "")
+        .toLowerCase().includes(search) ||
+      String(p.barcode || "")
+        .toLowerCase().includes(search)
+    );
+
+    table.replaceChildren();
+
+    for (const p of products) {
+
+      const row = document.createElement("tr");
+
+      const values = [
+        p.name,
+        p.category || "—",
+        p.barcode || "—",
+        Number(p.purchase_price).toFixed(2),
+        Number(p.sale_price).toFixed(2),
+        p.min_stock,
+        p.is_active ? "نشط" : "غير نشط"
+      ];
+
+      values.forEach(value => {
+
+        const cell = document.createElement("td");
+
+        cell.textContent = value;
+
+        cell.style.padding = "12px";
+
+        cell.style.borderBottom =
+          "1px solid #ddd";
+
+        row.appendChild(cell);
+
+      });
+
+      table.appendChild(row);
+
+    }
+
+  } catch (error) {
+
+    notify(
+      "تعذر تحميل الأصناف: " + error.message,
+      true
+    );
+
+  }
+
+}
