@@ -287,234 +287,43 @@ async function initialize() {
 }
 
 initialize();
-// إدارة الأصناف
-
+// إدارة الأصناف - النسخة المطورة
 async function loadProducts() {
-
-  $("pageContent").innerHTML = `
-    <h2>إدارة الأصناف</h2>
-
-    <form id="productForm">
-
-      <label>اسم الصنف</label>
-      <input id="productName" required>
-
-      <label>التصنيف</label>
-      <input id="productCategory">
-
-      <label>الباركود</label>
-      <input id="productBarcode">
-
-      <label>نوع الباركود</label>
-      <select id="productBarcodeType">
-        <option value="standard">باركود قياسي</option>
-        <option value="serial">باركود تسلسلي</option>
-      </select>
-
-      <label>سعر الشراء</label>
-      <input id="productPurchasePrice"
-        type="number" min="0" step="0.01" required>
-
-      <label>سعر البيع</label>
-      <input id="productSalePrice"
-        type="number" min="0" step="0.01" required>
-
-      <label>الحد الأدنى للمخزون</label>
-      <input id="productMinStock"
-        type="number" min="0" value="5" required>
-
-      <button type="submit">
-        حفظ الصنف
-      </button>
-
-    </form>
-
-    <hr>
-
-    <h3>قائمة الأصناف</h3>
-
-    <input id="productSearch"
-      placeholder="البحث بالاسم أو الباركود">
-
-    <div style="overflow-x:auto">
-
-      <table style="width:100%">
-        <thead>
-          <tr>
-            <th>اسم الصنف</th>
-            <th>التصنيف</th>
-            <th>الباركود</th>
-            <th>سعر الشراء</th>
-            <th>سعر البيع</th>
-            <th>الحد الأدنى</th>
-            <th>الحالة</th>
-          </tr>
-        </thead>
-
-        <tbody id="productsTable"></tbody>
-
-      </table>
-
-    </div>
-  `;
-
-  $("productForm").addEventListener(
-    "submit", saveProduct
-  );
-
-  $("productSearch").addEventListener(
-    "input", fetchProducts
-  );
-
-  await fetchProducts();
-}
-
-
-// حفظ الصنف
-
-async function saveProduct(e) {
-
-  e.preventDefault();
-
-  const button = e.currentTarget
-    .querySelector("button");
-
-  button.disabled = true;
-
-  const product = {
-
-    name: $("productName").value.trim(),
-
-    category:
-      $("productCategory").value.trim() || null,
-
-    barcode:
-      $("productBarcode").value.trim() || null,
-
-    barcode_type:
-      $("productBarcodeType").value,
-
-    purchase_price:
-      Number($("productPurchasePrice").value),
-
-    sale_price:
-      Number($("productSalePrice").value),
-
-    min_stock:
-      Number($("productMinStock").value),
-
-    is_active: true
-
-  };
-
-  try {
-
-    if (!product.name) {
-      throw new Error("أدخل اسم الصنف");
-    }
-
-    const { error } = await db
-      .from("products")
-      .insert(product);
-
-    if (error) throw error;
-
-    notify("تم حفظ الصنف بنجاح");
-
-    if ($("productForm")) {
-      $("productForm").reset();
-      await fetchProducts();
-    }
-
-  } catch (error) {
-
-    notify(
-      "تعذر حفظ الصنف: " + error.message,
-      true
-    );
-
-  } finally {
-
-    button.disabled = false;
-
+  const root = $("pageContent");
+  const admin = currentProfile?.role === 'admin';
+  root.innerHTML = `<section id="celProducts" dir="rtl">
+  <style>
+  #celProducts{color:#164536;font-family:Tahoma,Arial,sans-serif} #celProducts .panel{background:white;border:1px solid #dce7e1;border-radius:16px;padding:22px;margin:16px 0;box-shadow:0 4px 18px #123b2710} #celProducts .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px} #celProducts label{display:block;font-weight:bold;font-size:13px} #celProducts input,#celProducts select{width:100%;box-sizing:border-box;margin-top:8px;padding:11px;border:1px solid #ccdcd3;border-radius:8px;background:white;color:#163c30} #celProducts button{border:0;border-radius:8px;padding:10px 15px;background:#146047;color:white;cursor:pointer;margin:3px;font-weight:bold} #celProducts button:disabled{opacity:.5;cursor:wait} #celProducts .danger{background:#a52c32} #celProducts .gold{background:#a67b28} #celProducts .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center} #celProducts .toolbar input{flex:1;min-width:180px} #celProducts table{width:100%;border-collapse:collapse;white-space:nowrap} #celProducts th{background:#164e3b;color:white;padding:12px} #celProducts td{padding:12px;border-bottom:1px solid #e1ebe5} #celProducts tr:nth-child(even){background:#f4f8f5}
+  </style>
+  <h2>إدارة الأصناف</h2><p>حوامض سيلين | إدارة المنتجات والمناديب</p>
+  <div class="panel" ${admin?'':'hidden'}><h3 id="celFormTitle">إضافة صنف جديد</h3><form id="celForm"><div class="fields">
+  <label>اسم الصنف<input name="name" required></label><label>التصنيف<input name="category"></label><label>الباركود<input name="barcode"></label><label>نوع الباركود<select name="barcode_type"><option value="standard">قياسي</option><option value="serial">تسلسلي</option></select></label><label>اسم المندوب<select name="representative_id"><option value="">بدون مندوب</option></select></label><label>سعر الشراء (ريال)<input name="purchase_price" type="number" min="0" step="0.01" required></label><label>سعر البيع (ريال)<input name="sale_price" type="number" min="0" step="0.01" required></label><label>الحد الأدنى للمخزون<input name="min_stock" type="number" min="0" step="1" value="5" required></label></div><div class="toolbar" style="margin-top:16px"><button type="submit" id="celSave">حفظ الصنف</button><button type="button" id="celCancel" class="gold">إلغاء التعديل</button></div></form></div>
+  <div class="panel"><div class="toolbar"><input id="celSearch" placeholder="البحث بالاسم أو الباركود أو المندوب"><select id="celStatus" style="width:auto"><option value="active">الأصناف النشطة</option><option value="inactive">الأصناف المعطلة</option><option value="all">جميع الأصناف</option></select><button id="celPrint" class="gold">طباعة القائمة</button></div><p id="celCount"></p><div style="overflow:auto"><table><thead><tr>${['اسم الصنف','التصنيف','الباركود','المندوب','الشراء','البيع','الحد الأدنى','الحالة','الإجراءات'].map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody id="celRows"></tbody></table></div><div id="celInvoices"></div></div></section>`;
+  const section = $('celProducts'), form = $('celForm'), fields = form.elements;
+  const rows = $('celRows'), search = $('celSearch'), status = $('celStatus');
+  let products = [], reps = [], editing = null, busy = false;
+  const money = n => Number(n ?? 0).toFixed(2);
+  const repName = id => reps.find(r=>String(r.id)===String(id))?.full_name || '—';
+  const values = p => [p.name,p.category||'—',p.barcode||'—',repName(p.representative_id),money(p.purchase_price),money(p.sale_price),p.min_stock??'—',p.is_active?'نشط':'معطل'];
+  function printTable(title, headers, data) {
+    const w = window.open('', '_blank'); if(!w) return notify('اسمح بالنوافذ المنبثقة للطباعة',true);
+    const d=w.document; d.title=title; d.documentElement.lang='ar'; d.documentElement.dir='rtl';
+    const style=d.createElement('style');style.textContent='body{font-family:Tahoma,Arial;padding:28px;color:#164e3b} h1{border-bottom:3px solid #b38a3e;padding-bottom:12px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #ccd8d0;padding:10px;text-align:right} th{background:#e5eee8} @page{size:A4 landscape;margin:12mm}';d.head.append(style);
+    for(const [tag,t] of [['h1','حوامض سيلين'],['h2',title],['p',new Date().toLocaleString('ar-SA')]]){const el=d.createElement(tag);el.textContent=t;d.body.append(el);}
+    const table=d.createElement('table');const h=table.insertRow();headers.forEach(t=>{const c=d.createElement('th');c.textContent=t;h.append(c);});data.forEach(v=>{const r=table.insertRow();v.forEach(t=>r.insertCell().textContent=t??'—');});d.body.append(table);w.focus();w.print();
   }
-
+  const headers=['اسم الصنف','التصنيف','الباركود','المندوب','الشراء','البيع','الحد الأدنى','الحالة'];
+  function filtered(){const q=search.value.trim().toLowerCase();return products.filter(p=>(status.value==='all'||(status.value==='active'?p.is_active:!p.is_active))&&[p.name,p.barcode,p.category,repName(p.representative_id)].some(v=>String(v??'').toLowerCase().includes(q)));}
+  function reset(){editing=null;form.reset();$('celFormTitle').textContent='إضافة صنف جديد';$('celSave').textContent='حفظ الصنف';}
+  function action(cell,label,fn,cls=''){const b=document.createElement('button');b.type='button';b.textContent=label;b.className=cls;b.onclick=fn;cell.append(b);return b;}
+  function render(){rows.replaceChildren();const list=filtered();$('celCount').textContent='عدد الأصناف المعروضة: '+list.length;for(const p of list){const row=rows.insertRow();values(p).forEach(v=>row.insertCell().textContent=v);const cell=row.insertCell();if(admin){action(cell,'تعديل',()=>{if(busy)return;editing=p.id;for(const k of ['name','category','barcode','barcode_type','representative_id','purchase_price','sale_price','min_stock'])fields.namedItem(k).value=p[k]??'';$('celFormTitle').textContent='تعديل الصنف';$('celSave').textContent='حفظ التعديل';form.scrollIntoView({behavior:'smooth'});});action(cell,p.is_active?'حذف / تعطيل':'استعادة',async()=>{if(busy||!confirm(p.is_active?'تعطيل الصنف مع الاحتفاظ بسجلاته؟':'إعادة تفعيل الصنف؟'))return;busy=true;try{const {error}=await db.from('products').update({is_active:!p.is_active}).eq('id',p.id).select('id').single();if(error)throw error;if(section.isConnected){if(editing===p.id)reset();await refresh();}notify('تم تحديث الحالة');}catch(e){notify(e.message,true);}finally{busy=false;}},'danger');}action(cell,'طباعة',()=>printTable('بيانات الصنف',headers,[values(p)]),'gold');if(p.representative_id)action(cell,'فواتير المندوب',()=>invoices(p.representative_id));}}
+  async function allRows(query){const result=[];for(let start=0;;start+=500){const {data,error}=await query().range(start,start+499);if(error)throw error;result.push(...data);if(data.length<500)return result;}}
+  async function refresh(){products=await allRows(()=>db.from('products').select('*').order('id',{ascending:false}));if(section.isConnected)render();}
+  async function invoices(id){const box=$('celInvoices');box.textContent='جاري تحميل الفواتير...';try{const data=await allRows(()=>db.from('purchases').select('id,invoice_number,total_amount,created_at').eq('representative_id',id).order('id',{ascending:false}));if(!box.isConnected)return;box.replaceChildren();const h=document.createElement('h3');h.textContent='فواتير استلام البضاعة - '+repName(id);box.append(h);const cols=['رقم العملية','رقم فاتورة المورد','التاريخ','قيمة العملية (ريال)'];const vals=data.map(p=>[p.id,p.invoice_number||'—',p.created_at?new Date(p.created_at).toLocaleDateString('ar-SA'):'—',money(p.total_amount)]);const t=document.createElement('table');const r=t.insertRow();cols.forEach(x=>{const th=document.createElement('th');th.textContent=x;r.append(th);});vals.forEach(v=>{const row=t.insertRow();v.forEach(x=>row.insertCell().textContent=x);});box.append(t);action(box,'طباعة الفواتير',()=>printTable(h.textContent,cols,vals),'gold');if(!data.length)box.append('لا توجد فواتير مسجلة.');}catch(e){if(box.isConnected)box.textContent=e.message;}}
+  search.oninput=render;status.onchange=render;$('celCancel').onclick=()=>{if(!busy)reset();};$('celPrint').onclick=()=>printTable('قائمة الأصناف',headers,filtered().map(values));
+  form.onsubmit=async e=>{e.preventDefault();if(!admin||busy)return;busy=true;const button=$('celSave');button.disabled=true;try{const p=Object.fromEntries(new FormData(form));p.name=p.name.trim();if(!p.name)throw Error('أدخل اسم الصنف');for(const k of ['category','barcode'])p[k]=p[k].trim()||null;p.representative_id=p.representative_id||null;for(const k of ['purchase_price','sale_price','min_stock']){p[k]=Number(p[k]);if(!Number.isFinite(p[k])||p[k]<0)throw Error('القيمة غير صحيحة');}if(!Number.isInteger(p.min_stock))throw Error('الحد الأدنى يجب أن يكون عدداً صحيحاً');const q=editing===null?db.from('products').insert({...p,is_active:true}):db.from('products').update(p).eq('id',editing);const {error}=await q.select('id').single();if(error)throw error;notify('تم حفظ الصنف');if(section.isConnected){reset();await refresh();}}catch(e){notify(e.message,true);}finally{busy=false;button.disabled=false;}};
+  try{reps=await allRows(()=>db.from('representatives').select('id,full_name').order('id'));if(!section.isConnected)return;for(const r of reps)fields.namedItem('representative_id').add(new Option(r.full_name,r.id));await refresh();}catch(e){notify(e.message,true);}
 }
-
-
-// عرض الأصناف والبحث
-
-async function fetchProducts() {
-
-  const table = $("productsTable");
-
-  if (!table) return;
-
-  const search = $("productSearch")
-    .value.trim().toLowerCase();
-
-  try {
-
-    const { data, error } = await db
-      .from("products")
-      .select("*")
-      .order("id", { ascending: false });
-
-    if (error) throw error;
-
-    const products = (data || []).filter(p =>
-      String(p.name || "")
-        .toLowerCase().includes(search) ||
-      String(p.barcode || "")
-        .toLowerCase().includes(search)
-    );
-
-    table.replaceChildren();
-
-    for (const p of products) {
-
-      const row = document.createElement("tr");
-
-      const values = [
-        p.name,
-        p.category || "—",
-        p.barcode || "—",
-        Number(p.purchase_price).toFixed(2),
-        Number(p.sale_price).toFixed(2),
-        p.min_stock,
-        p.is_active ? "نشط" : "غير نشط"
-      ];
-
-      values.forEach(value => {
-
-        const cell = document.createElement("td");
-
-        cell.textContent = value;
-
-        cell.style.padding = "12px";
-
-        cell.style.borderBottom =
-          "1px solid #ddd";
-
-        row.appendChild(cell);
-
-      });
-
-      table.appendChild(row);
-
-    }
-
-  } catch (error) {
-
-    notify(
-      "تعذر تحميل الأصناف: " + error.message,
-      true
-    );
-
-  }
-
-}
-
 
 // إدارة الموردين
 
