@@ -193,8 +193,11 @@ async function openPage(page) {
 
   await loadSupplierPayments();
 
-} else {
+} else if (page === "pos") {
 
+  await loadPOS();
+
+} else {
     const content = $("pageContent");
     content.replaceChildren();
 
@@ -2515,4 +2518,207 @@ async function loadDashboardSalesDetails() {
     panel.querySelector("#recentSalesContent").textContent =
       "تعذر تحميل المبيعات: " + error.message;
   }
+}
+async function loadPOS() {
+  const content = $("pageContent");
+  const cart = [];
+
+  content.innerHTML = `
+    <div class="panel">
+      <h2>🛒 الكاشير والمبيعات</h2>
+      <p>امسح الباركود أو أدخل الرقم التسلسلي</p>
+
+      <input id="posBarcode"
+        placeholder="أدخل الباركود هنا"
+        autocomplete="off">
+
+      <button id="posAdd">إضافة للسلة</button>
+      <p id="posMessage"></p>
+    </div>
+
+    <div class="panel">
+      <h2>سلة المشتريات</h2>
+      <div id="posCart"></div>
+      <h2>الإجمالي: <span id="posTotal">0.00</span> ريال</h2>
+
+      <label>طريقة الدفع</label>
+      <select id="posPayment">
+        <option value="cash">نقدي</option>
+        <option value="card">شبكة</option>
+        <option value="transfer">تحويل بنكي</option>
+      </select>
+
+      <button id="posCheckout" disabled>
+        إتمام البيع
+      </button>
+
+      <button id="posClear">إلغاء السلة</button>
+      <p>حفظ الفواتير قيد التجهيز</p>
+    </div>
+  `;
+
+  function renderCart() {
+    const container = $("posCart");
+    container.replaceChildren();
+
+    const table = document.createElement("table");
+    const header = table.insertRow();
+
+    ["الصنف", "الرقم التسلسلي", "السعر", "حذف"]
+      .forEach(label => {
+        const th = document.createElement("th");
+        th.textContent = label;
+        header.appendChild(th);
+      });
+
+    cart.forEach((item, index) => {
+      const row = table.insertRow();
+
+      row.insertCell().textContent = item.name;
+      row.insertCell().textContent = item.serial;
+      row.insertCell().textContent =
+        item.price.toFixed(2);
+
+      const button = document.createElement("button");
+      button.textContent = "حذف";
+      button.onclick = () => {
+        cart.splice(index, 1);
+        renderCart();
+      };
+
+      row.insertCell().appendChild(button);
+    });
+
+    container.appendChild(table);
+
+    $("posTotal").textContent = cart
+      .reduce((sum, item) => sum + item.price, 0)
+      .toFixed(2);
+  }
+
+  async function addItem() {
+    const input = $("posBarcode");
+    const code = input.value.trim();
+
+    if (!code) return;
+
+    $("posAdd").disabled = true;
+
+    try {
+      const { data: items, error } = await db
+        .from("inventory_items")
+        .select("id,product_id,serial_number,expiry_date")
+        .eq("status", "available")
+        .eq("serial_number", code)
+        .limit(1);
+
+      if (error) throw error;
+
+      let item = items?.[0];
+
+      if (!item) {
+        const { data: product, error: pe } = await db
+          .from("products")
+          .select("id")
+          .eq("barcode", code)
+          .eq("is_active", true)
+          .maybeSingle();
+
+        if (pe) throw pe;
+
+        if (product) {
+          const { data: stock, error: se } = await db
+            .from("inventory_items")
+            .select("id,product_id,serial_number,expiry_date")
+            .eq("product_id", product.id)
+            .eq("status", "available")
+            .order("expiry_date", { ascending: true });
+
+          if (se) throw se;
+
+          const today = new Date().toLocaleDateString(
+            "en-CA", { timeZone: "Asia/Riyadh" }
+          );
+
+          item = stock.find(s =>
+            !cart.some(c => c.id === s.id) &&
+            (!s.expiry_date || s.expiry_date >= today)
+          );
+        }
+      }
+
+      if (!item) {
+        throw new Error("الصنف غير متوفر");
+      }
+
+      if (cart.some(c => c.id === item.id)) {
+        throw new Error("القطعة موجودة في السلة");
+      }
+
+      const today = new Date().toLocaleDateString(
+        "en-CA", { timeZone: "Asia/Riyadh" }
+      );
+
+      if (item.expiry_date && item.expiry_date < today) {
+        throw new Error("المنتج منتهي الصلاحية");
+      }
+
+      const { data: product, error: pe } = await db
+        .from("products")
+        .select("name,sale_price,is_active")
+        .eq("id", item.product_id)
+        .single();
+
+      if (pe) throw pe;
+
+      if (!product.is_active) {
+        throw new Error("الصنف غير نشط");
+      }
+
+      const price = Number(product.sale_price);
+
+      if (product.sale_price == null ||
+          !Number.isFinite(price) || price < 0) {
+        throw new Error("سعر البيع غير صحيح");
+      }
+
+      cart.push({
+        id: item.id,
+        name: product.name,
+        serial: item.serial_number,
+        price
+      });
+
+      renderCart();
+
+      $("posMessage").textContent =
+        "تمت إضافة الصنف بنجاح";
+
+      input.value = "";
+
+    } catch (error) {
+      $("posMessage").textContent = error.message;
+    } finally {
+      $("posAdd").disabled = false;
+      input.focus();
+    }
+  }
+
+  $("posAdd").onclick = addItem;
+
+  $("posBarcode").onkeydown = event => {
+    if (event.key === "Enter" &&
+        !$("posAdd").disabled) {
+      event.preventDefault();
+      addItem();
+    }
+  };
+
+  $("posClear").onclick = () => {
+    cart.length = 0;
+    renderCart();
+  };
+
+  renderCart();
+  $("posBarcode").focus();
 }
