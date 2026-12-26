@@ -212,30 +212,138 @@ async function openPage(page) {
 // تحميل عدد الأصناف الناقصة
 
 async function loadDashboard() {
+  const set = (id, value) => {
+    const el = $(id);
+    if (el) el.textContent = value;
+  };
 
-  try {
+  const currency = value =>
+    Number(value).toFixed(2) + " ريال";
 
-    const { count, error } = await db
-      .from("low_stock")
-      .select("*", {
-        count: "exact",
-        head: true
-      });
+  const sum = (rows, key) =>
+    rows.reduce(
+      (total, row) => total +
+        Math.round(Number(row[key]) * 100),
+      0
+    ) / 100;
 
-    if (error) throw error;
+  const today = new Intl.DateTimeFormat(
+    "en-CA",
+    {
+      timeZone: "Asia/Riyadh",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }
+  ).format(new Date());
 
-    if ($("lowStockCount")) {
-      $("lowStockCount").textContent =
-        count ?? 0;
+  const tasks = [
+
+    async () => {
+      const { data, error } = await db
+        .from("daily_sales")
+        .select("revenue,invoice_count")
+        .eq("sale_date", today);
+
+      if (error) throw error;
+
+      set("todaySales",
+        currency(sum(data, "revenue")));
+    },
+
+    async () => {
+      const items = await fetchAll(
+        () => db.from("inventory_items")
+          .select("id,purchase_price")
+          .eq("status", "available")
+          .order("id")
+      );
+
+      set("stockCount", items.length);
+      set("stockValue",
+        currency(sum(items, "purchase_price")));
+    },
+
+    async () => {
+      const { data, error } = await db
+        .from("financial_summary")
+        .select("net_profit,total_expenses")
+        .single();
+
+      if (error) throw error;
+
+      set("netProfit",
+        currency(data.net_profit ?? 0));
+
+      set("expensesTotal",
+        currency(data.total_expenses ?? 0));
+    },
+
+    async () => {
+      const purchases = await fetchAll(
+        () => db.from("purchases")
+          .select("id,total_amount")
+          .order("id")
+      );
+
+      const payments = await fetchAll(
+        () => db.from("supplier_payments")
+          .select("id,amount")
+          .order("id")
+      );
+
+      const balance =
+        sum(purchases, "total_amount") -
+        sum(payments, "amount");
+
+      set("supplierBalance",
+        currency(balance));
+    },
+
+    async () => {
+      const { count, error } = await db
+        .from("low_stock")
+        .select("*", {
+          count: "exact",
+          head: true
+        });
+
+      if (error) throw error;
+
+      set("lowStockCount", count ?? 0);
+    },
+
+    async () => {
+      const { count, error } = await db
+        .from("sales")
+        .select("*", {
+          count: "exact",
+          head: true
+        });
+
+      if (error) throw error;
+
+      set("invoiceCount", count ?? 0);
     }
 
-  } catch (error) {
+  ];
+
+  const results = await Promise.allSettled(
+    tasks.map(task => task())
+  );
+
+  const errors = results.filter(
+    result => result.status === "rejected"
+  );
+
+  if (errors.length) {
+    console.error(errors);
 
     notify(
-      "تعذر تحميل بيانات المخزون: " + error.message,
+      "تعذر تحميل بعض بيانات لوحة التحكم: " +
+      errors.map(e => e.reason.message).join(" | "),
       true
     );
-
   }
 }
 
