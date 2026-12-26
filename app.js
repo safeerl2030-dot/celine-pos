@@ -366,6 +366,7 @@ async function loadDashboard() {
   }
 await loadDashboardCharts();
   await loadSmartAlerts();
+  await loadDashboardSalesDetails();
 }
 
 async function loadDashboardCharts() {
@@ -2401,3 +2402,117 @@ async function loadSmartAlerts() {
 }
 
 // END CELINE SMART ALERTS
+
+
+async function loadDashboardSalesDetails() {
+  const grid = document.querySelector(
+    "#pageContent .stats-grid"
+  );
+
+  if (!grid) return;
+
+  document.getElementById("dashboardSalesDetails")?.remove();
+
+  const panel = document.createElement("div");
+  panel.id = "dashboardSalesDetails";
+  panel.className = "panel";
+
+  panel.innerHTML = `
+    <h2>🏆 أكثر 5 منتجات مبيعاً</h2>
+    <div id="topProductsContent">جاري التحميل...</div>
+
+    <br>
+
+    <h2>🧾 آخر 10 عمليات بيع</h2>
+    <div id="recentSalesContent">جاري التحميل...</div>
+  `;
+
+  grid.after(panel);
+
+  const money = value =>
+    Number(value ?? 0).toFixed(2) + " ريال";
+
+  function renderTable(target, headers, rows) {
+    const container = panel.querySelector("#" + target);
+    container.replaceChildren();
+
+    if (!rows.length) {
+      container.textContent = "لا توجد مبيعات حتى الآن";
+      return;
+    }
+
+    const table = document.createElement("table");
+    const head = table.createTHead();
+    const headerRow = head.insertRow();
+
+    headers.forEach(value => {
+      const th = document.createElement("th");
+      th.textContent = value;
+      headerRow.appendChild(th);
+    });
+
+    const body = table.createTBody();
+
+    rows.forEach(values => {
+      const tr = body.insertRow();
+
+      values.forEach(value => {
+        const td = tr.insertCell();
+        td.textContent = value ?? "—";
+      });
+    });
+
+    container.appendChild(table);
+  }
+
+  try {
+    const { data, error } = await db
+      .from("top_selling_products")
+      .select("*")
+      .order("sold_quantity", { ascending: false })
+      .order("product_id", { ascending: true })
+      .limit(5);
+
+    if (error) throw error;
+
+    renderTable(
+      "topProductsContent",
+      ["المنتج", "الكمية المباعة", "المبيعات", "إجمالي الربح"],
+      (data || []).map(p => [
+        p.product_name,
+        p.sold_quantity,
+        money(p.total_sales),
+        money(p.gross_profit)
+      ])
+    );
+  } catch (error) {
+    panel.querySelector("#topProductsContent").textContent =
+      "تعذر تحميل المنتجات: " + error.message;
+  }
+
+  try {
+    const { data, error } = await db
+      .from("sales")
+      .select("invoice_number,total_amount,payment_method,created_at")
+      .order("created_at", { ascending: false })
+      .limit(10);
+
+    if (error) throw error;
+
+    renderTable(
+      "recentSalesContent",
+      ["رقم الفاتورة", "التاريخ", "طريقة الدفع", "المبلغ"],
+      (data || []).map(s => [
+        s.invoice_number,
+        new Date(s.created_at).toLocaleString("ar-SA", {
+          timeZone: "Asia/Riyadh"
+        }),
+        s.payment_method,
+        money(s.total_amount)
+      ])
+    );
+  } catch (error) {
+    panel.querySelector("#recentSalesContent").textContent =
+      "تعذر تحميل المبيعات: " + error.message;
+  }
+}
