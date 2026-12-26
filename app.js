@@ -219,6 +219,8 @@ async function openPage(page) {
     await loadAlerts();
 } else if (page === "users") {
     await loadUsers();
+} else if (page === "inventory") {
+    await loadInventory();
 } else if (page === "barcode") {
     await loadBarcodes();
 } else if (page === "settings") {
@@ -5032,4 +5034,36 @@ async function loadBarcodes() {
     el('bcPrint').onclick=()=>{const w=window.open('','_blank');if(!w){msg('اسمح بالنوافذ المنبثقة للطباعة');return;}w.document.write('<!doctype html><html dir="rtl"><meta charset="utf-8"><title>ملصقات الباركود</title><style>@page{size:50mm 30mm;margin:0}body{margin:0}.cel-print-label{break-after:page;page-break-after:always;border:0!important}.cel-print-label:last-child{break-after:auto;page-break-after:auto}</style><body></body></html>');w.document.close();for(const label of preview.children)w.document.body.append(w.document.importNode(label,true));w.focus();w.print();};
     msg('تم تحميل الأصناف');
   }catch(e){if(panel.isConnected)msg(e.message);}
+}
+
+async function loadInventory() {
+  $('pageContent').innerHTML = `<section class="card" id="ciPanel"><h2>إدارة المخزون | حوامض سيلين</h2><p id="ciMsg">جاري التحميل...</p><div id="ciStats" style="display:flex;flex-wrap:wrap;gap:12px"></div><h3>ملخص الأصناف</h3><div style="overflow:auto"><table><thead><tr><th>الصنف</th><th>المتاح</th><th>المباع</th><th>أخرى</th><th>الحد الأدنى</th><th>التنبيه</th></tr></thead><tbody id="ciSummary"></tbody></table></div><h3>تفاصيل القطع</h3><div class="toolbar"><input id="ciSearch" placeholder="اسم الصنف أو الباركود"><select id="ciStatus"><option value="">جميع الحالات</option></select><button id="ciReload">تحديث البيانات</button><button id="ciExport" disabled>تصدير CSV</button><button id="ciPrint" disabled>طباعة</button></div><p id="ciCount"></p><div style="overflow:auto"><table><thead id="ciHead"></thead><tbody id="ciRows"></tbody></table></div><button id="ciPrev">السابق</button><button id="ciNext">التالي</button></section>`;
+  const panel=$('ciPanel'), el=id=>panel.querySelector('#'+id);
+  el('ciReload').onclick=loadInventory;
+  const headers=['الصنف','الباركود الأصلي','الرقم التسلسلي','الحالة','الصلاحية','سعر الشراء','سعر البيع قبل الضريبة','تنبيه'];
+  const row=(body,values,head=false)=>{const r=body.insertRow();for(const v of values){const c=document.createElement(head?'th':'td');c.textContent=v;r.append(c);}return r;};
+  row(el('ciHead'),headers,true);
+  async function all(table,cols){const out=[];for(let i=0;;){const {data,error}=await db.from(table).select(cols).order('id').range(i,i+499);if(error)throw error;if(!data.length)return out;out.push(...data);i+=data.length;}}
+  try{
+    const [products,items,settingsResult]=await Promise.all([all('products','id,name,barcode,sale_price,min_stock,is_active'),all('inventory_items','id,product_id,serial_number,status,purchase_price,expiry_date'),db.from('store_settings').select('expiry_alert_days,low_stock_limit').eq('id',1).maybeSingle()]);
+    if(!panel.isConnected)return;
+    const settings=settingsResult.data||{}, days=settings.expiry_alert_days??30;
+    const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const limit=new Date(today+'T00:00:00Z');limit.setUTCDate(limit.getUTCDate()+Number(days));const end=limit.toISOString().slice(0,10);
+    const map=new Map(products.map(p=>[String(p.id),p]));const groups=new Map(products.map(p=>[String(p.id),{p,a:0,s:0,o:0}]));
+    const available=items.filter(i=>i.status==='available');
+    const money=n=>Number(n??0).toFixed(2);
+    const label=s=>({available:'متوفر',sold:'مباع',damaged:'تالف',expired:'منتهي',returned:'مرتجع'})[s]||s||'غير محدد';
+    const warning=i=>i.status==='available'&&i.expiry_date?(i.expiry_date<today?'منتهي الصلاحية':i.expiry_date<=end?'قرب انتهاء الصلاحية':'') : '';
+    for(const i of items){const g=groups.get(String(i.product_id));if(g)g[i.status==='available'?'a':i.status==='sold'?'s':'o']++;}
+    for(const g of groups.values()){const min=g.p.min_stock??settings.low_stock_limit??5;row(el('ciSummary'),[g.p.name,g.a,g.s,g.o,min,g.p.is_active&&g.a<=min?'مخزون منخفض':'—']);}
+    for(const [k,v] of [['الأصناف',products.length],['المتوفر حسب الحالة',available.length],['المباع',items.filter(i=>i.status==='sold').length],['تنبيهات الصلاحية',items.filter(warning).length],['قيمة شراء المتاح (ر.س)',money(available.reduce((a,i)=>a+Number(i.purchase_price||0),0))],['قيمة بيع المتاح قبل الضريبة (ر.س)',money(available.reduce((a,i)=>a+Number(map.get(String(i.product_id))?.sale_price||0),0))]]){const b=document.createElement('div');b.style.cssText='padding:15px;border:1px solid #cbd5d1;border-radius:10px;flex:1;min-width:130px';b.textContent=k+' : '+v;el('ciStats').append(b);}
+    for(const s of new Set(items.map(i=>i.status).filter(Boolean)))el('ciStatus').add(new Option(label(s),s));
+    const values=i=>{const p=map.get(String(i.product_id));return [p?.name??'صنف '+i.product_id,p?.barcode??'',i.serial_number??'',label(i.status),i.expiry_date??'',i.purchase_price==null?'—':money(i.purchase_price),p?.sale_price==null?'—':money(p.sale_price),warning(i)];};
+    let page=0, filtered=[];function render(reset=false){if(reset)page=0;const q=el('ciSearch').value.trim().toLowerCase(),s=el('ciStatus').value;filtered=items.filter(i=>(!s||i.status===s)&&values(i).slice(0,3).some(v=>String(v).toLowerCase().includes(q)));const body=el('ciRows');body.replaceChildren();for(const i of filtered.slice(page*100,page*100+100))row(body,values(i));el('ciCount').textContent=`النتائج: ${filtered.length} | الصفحة ${page+1} من ${Math.max(1,Math.ceil(filtered.length/100))}`;el('ciPrev').disabled=page===0;el('ciNext').disabled=(page+1)*100>=filtered.length;}
+    el('ciSearch').oninput=()=>render(true);el('ciStatus').onchange=()=>render(true);el('ciPrev').onclick=()=>{page--;render();};el('ciNext').onclick=()=>{page++;render();};
+    el('ciExport').onclick=()=>{const quote=v=>'"'+String(v).replace(/^[=+@\-\t\r]/,"'$&").replace(/"/g,'""')+'"';const csv=[headers,...filtered.map(values)].map(r=>r.map(quote).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='celine-inventory.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+    el('ciPrint').onclick=()=>{const w=window.open('','_blank');if(!w){notify('اسمح بالنوافذ المنبثقة',true);return;}const d=w.document;d.title='كشف المخزون';d.documentElement.dir='rtl';const h=d.createElement('h2');h.textContent='حوامض سيلين | كشف المخزون';d.body.append(h);const t=d.createElement('table');t.style.cssText='border-collapse:collapse;width:100%;font-size:11px';for(const vals of [headers,...filtered.map(values)]){const r=t.insertRow();for(const v of vals){const c=r.insertCell();c.textContent=v;c.style.cssText='border:1px solid #999;padding:5px';}}d.body.append(t);w.focus();w.print();};
+    render();el('ciExport').disabled=false;el('ciPrint').disabled=false;el('ciMsg').textContent=settingsResult.error||!settingsResult.data?'تم تحميل المخزون؛ تعذر قراءة الإعدادات، تم استخدام القيم الافتراضية للتنبيهات.':'تم تحميل المخزون بنجاح ✓';
+  }catch(e){if(panel.isConnected)el('ciMsg').textContent='تعذر تحميل المخزون: '+e.message;}
 }
