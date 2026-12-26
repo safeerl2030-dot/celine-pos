@@ -203,7 +203,11 @@ async function openPage(page) {
 
 } else if (page === "returns") {
 
-    await loadReturns();
+  await loadReturns();
+
+} else if (page === "profits") {
+
+  await loadProfits();
 
 } else {
     const content = $("pageContent");
@@ -3473,4 +3477,105 @@ async function loadReturns() {
   };
 
   await fetchHistory();
+}
+async function loadProfits() {
+  const content = $("pageContent");
+
+  content.innerHTML = `
+    <div class="card">
+      <h2>📈 الأرباح والخسائر</h2>
+      <p>الملخص المالي لجميع الفترات</p>
+
+      <button id="refreshProfits">
+        تحديث البيانات
+      </button>
+
+      <p id="profitMessage"></p>
+
+      <div id="profitCards" style="
+        display:grid;
+        grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+        gap:15px;
+        margin-top:20px;
+      "></div>
+    </div>
+  `;
+
+  const message = $("profitMessage");
+  const cards = $("profitCards");
+
+  function money(value) {
+    return Number(value).toFixed(2) + " ريال";
+  }
+
+  async function refresh() {
+    message.textContent = "جاري تحميل البيانات...";
+    cards.replaceChildren();
+
+    try {
+      const { data, error } = await db
+        .from("financial_summary")
+        .select("*")
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (!data) {
+        throw new Error(
+          "لا توجد بيانات مالية متاحة أو لا تملك صلاحية العرض"
+        );
+      }
+
+      const items = [
+        ["إجمالي المبيعات", data.total_sales, "#16a34a"],
+        ["إجمالي المرتجعات", data.total_refunds, "#dc2626"],
+        ["صافي المبيعات", data.net_sales, "#2563eb"],
+        ["تكلفة البضاعة المباعة", data.sold_cost, "#9333ea"],
+        ["تكلفة المرتجعات المستردة", data.returned_cost, "#0891b2"],
+        ["صافي تكلفة البضاعة", data.net_cost, "#9333ea"],
+        ["إجمالي الأرباح", data.gross_profit, "#16a34a"],
+        ["إجمالي المصروفات", data.total_expenses, "#dc2626"],
+        ["صافي الأرباح والخسائر", data.net_profit,
+          Number(data.net_profit) >= 0
+            ? "#16a34a"
+            : "#dc2626"]
+      ];
+
+      for (const [name, value, color] of items) {
+        if (value == null || !Number.isFinite(Number(value))) {
+          throw new Error("بيانات مالية غير مكتملة: " + name);
+        }
+
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.cssText = `
+          border:1px solid ${color};
+          border-radius:12px;
+          padding:20px;
+          text-align:center;
+        `;
+
+        const label = document.createElement("p");
+        label.textContent = name;
+
+        const amount = document.createElement("h2");
+        amount.textContent = money(value);
+        amount.style.color = color;
+
+        card.append(label, amount);
+        cards.appendChild(card);
+      }
+
+      message.textContent = "";
+
+    } catch (error) {
+      cards.replaceChildren();
+      message.textContent = error.message;
+      message.style.color = "#dc2626";
+    }
+  }
+
+  $("refreshProfits").onclick = refresh;
+
+  await refresh();
 }
