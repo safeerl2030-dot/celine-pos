@@ -187,7 +187,11 @@ async function openPage(page) {
 
 } else if (page === "purchases") {
 
-  await loadPurchases();
+   await loadPurchases();
+
+} else if (page === "payments") {
+
+  await loadSupplierPayments();
 
 } else {
 
@@ -1573,4 +1577,474 @@ async function loadPurchases() {
 
     }
   };
+}
+// =====================================
+// إدارة دفعات الموردين - حوامض سيلين
+// =====================================
+
+async function loadSupplierPayments() {
+
+  const content = $("pageContent");
+
+  if (currentProfile?.role !== "admin") {
+    content.textContent =
+      "دفعات الموردين متاحة لمدير المحل فقط";
+    return;
+  }
+
+  content.innerHTML = `
+    <h2>إدارة دفعات الموردين</h2>
+
+    <div class="stats" id="spStats"></div>
+
+    <div class="card" style="padding:20px;margin-top:15px">
+
+      <h3>البحث وتصفية الفواتير</h3>
+
+      <input id="spSearch"
+        placeholder="البحث باسم المورد أو المندوب أو رقم الفاتورة">
+
+      <select id="spStatus" style="margin-top:10px">
+        <option value="all">جميع الفواتير</option>
+        <option value="unpaid">غير مسددة</option>
+        <option value="partial">مسددة جزئياً</option>
+        <option value="paid">مسددة بالكامل</option>
+      </select>
+
+      <button id="spPrint" type="button"
+        style="background:#a67c25;color:white;padding:10px;margin-top:10px;border:0;border-radius:6px">
+        طباعة كشف الحساب
+      </button>
+
+      <button id="spRefresh" type="button"
+        style="background:#155d45;color:white;padding:10px;border:0;border-radius:6px">
+        تحديث البيانات
+      </button>
+
+    </div>
+
+    <div class="card" style="padding:20px;margin-top:15px;overflow:auto">
+
+      <h3>فواتير الموردين والمبالغ المستحقة</h3>
+
+      <table>
+        <thead>
+          <tr>
+            <th>رقم العملية</th>
+            <th>المورد</th>
+            <th>المندوب</th>
+            <th>رقم الفاتورة</th>
+            <th>التاريخ</th>
+            <th>الإجمالي</th>
+            <th>المدفوع</th>
+            <th>المتبقي</th>
+            <th>الحالة</th>
+            <th>الإجراءات</th>
+          </tr>
+        </thead>
+        <tbody id="spRows"></tbody>
+      </table>
+
+      <div id="spDetails"></div>
+
+    </div>
+  `;
+
+  const rows = $("spRows");
+  const stats = $("spStats");
+  const search = $("spSearch");
+  const status = $("spStatus");
+  const details = $("spDetails");
+
+  let busy = false;
+  let records = [];
+  let payments = [];
+
+  const cents = n =>
+    Math.round(Number(n || 0) * 100);
+
+  const fmt = n =>
+    (n / 100).toFixed(2);
+
+  const date = n =>
+    n ? new Date(n).toLocaleDateString("ar-SA") : "—";
+
+  async function getAll(table) {
+
+    const result = [];
+
+    for (let start = 0; ; start += 500) {
+
+      const { data, error } = await db
+        .from(table)
+        .select("*")
+        .order("id")
+        .range(start, start + 499);
+
+      if (error) throw error;
+
+      result.push(...(data || []));
+
+      if (!data || data.length < 500) break;
+    }
+
+    return result;
+  }
+
+  function button(label, color, action) {
+
+    const b = document.createElement("button");
+
+    b.type = "button";
+    b.textContent = label;
+    b.style.cssText =
+      "background:" + color +
+      ";color:white;border:0;border-radius:6px;" +
+      "padding:8px;margin:3px;cursor:pointer";
+
+    b.onclick = action;
+
+    return b;
+  }
+
+  function addStat(label, value) {
+
+    const card = document.createElement("div");
+    card.className = "stat";
+
+    const text = document.createElement("div");
+    text.textContent = label;
+
+    const amount = document.createElement("h2");
+    amount.textContent = value;
+
+    card.append(text, amount);
+    stats.append(card);
+  }
+
+  function filtered() {
+
+    const q = search.value.trim().toLowerCase();
+
+    return records.filter(r => {
+
+      const match = [
+        r.supplier,
+        r.rep,
+        r.invoice,
+        r.id
+      ].join(" ").toLowerCase().includes(q);
+
+      const state = status.value;
+
+      return match && (
+        state === "all" ||
+        (state === "paid" && r.remaining <= 0) ||
+        (state === "partial" &&
+          r.paid > 0 && r.remaining > 0) ||
+        (state === "unpaid" &&
+          r.paid === 0 && r.remaining > 0)
+      );
+
+    });
+  }
+
+  function values(r) {
+
+    return [
+      r.id,
+      r.supplier,
+      r.rep,
+      r.invoice,
+      r.date,
+      fmt(r.total),
+      fmt(r.paid),
+      fmt(r.remaining),
+      r.remaining <= 0
+        ? "مسددة"
+        : r.paid > 0
+          ? "مسددة جزئياً"
+          : "غير مسددة"
+    ];
+  }
+
+  function showDetails(r) {
+
+    details.replaceChildren();
+
+    const h = document.createElement("h3");
+
+    h.textContent =
+      "سجل دفعات الفاتورة رقم: " + r.invoice;
+
+    details.append(h);
+
+    const list = payments.filter(p =>
+      String(p.purchase_id) === String(r.id)
+    );
+
+    if (!list.length) {
+
+      const msg = document.createElement("p");
+      msg.textContent = "لا توجد دفعات مسجلة";
+      details.append(msg);
+    }
+
+    for (const p of list) {
+
+      const line = document.createElement("p");
+
+      line.textContent =
+        "رقم الدفعة: " + p.id +
+        " | المبلغ: " + fmt(cents(p.amount)) +
+        " ريال | التاريخ: " + date(p.created_at);
+
+      details.append(line);
+    }
+
+    details.append(
+      button("إغلاق", "#155d45", () => {
+        details.replaceChildren();
+      })
+    );
+
+    details.scrollIntoView({
+      behavior: "smooth"
+    });
+  }
+
+  async function pay(r, b) {
+
+    if (busy || r.remaining <= 0) return;
+
+    const input = prompt(
+      "المبلغ المتبقي: " +
+      fmt(r.remaining) +
+      " ريال\nأدخل مبلغ الدفعة:"
+    );
+
+    if (input === null) return;
+
+    const amount = Number(input);
+
+    if (
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      cents(amount) > r.remaining ||
+      Math.abs(amount * 100 - cents(amount)) > 0.000001
+    ) {
+
+      notify("مبلغ الدفعة غير صحيح", true);
+      return;
+    }
+
+    if (!confirm(
+      "تأكيد تسجيل دفعة بقيمة " +
+      amount.toFixed(2) + " ريال؟"
+    )) return;
+
+    busy = true;
+    b.disabled = true;
+
+    let saved = false;
+
+    try {
+
+      const { error } = await db.rpc(
+        "record_rep_payment",
+        {
+          p_purchase_id: r.id,
+          p_amount: amount
+        }
+      );
+
+      if (error) throw error;
+
+      saved = true;
+
+      await refresh();
+
+      notify("تم تسجيل الدفعة بنجاح");
+
+    } catch (e) {
+
+      notify(
+        saved
+          ? "تم حفظ الدفعة ولكن تعذر تحديث العرض"
+          : e.message,
+        true
+      );
+
+    } finally {
+
+      busy = false;
+      b.disabled = false;
+    }
+  }
+
+  function render() {
+
+    if (!rows.isConnected) return;
+
+    rows.replaceChildren();
+    stats.replaceChildren();
+    details.replaceChildren();
+
+    const list = filtered();
+
+    const total = list.reduce(
+      (a, r) => a + r.total, 0
+    );
+
+    const paid = list.reduce(
+      (a, r) => a + r.paid, 0
+    );
+
+    addStat("عدد الفواتير", list.length);
+    addStat("إجمالي الفواتير", fmt(total) + " ريال");
+    addStat("إجمالي المدفوع", fmt(paid) + " ريال");
+    addStat("إجمالي المتبقي", fmt(total - paid) + " ريال");
+
+    for (const r of list) {
+
+      const row = rows.insertRow();
+
+      values(r).forEach((v, i) => {
+
+        const cell = row.insertCell();
+
+        cell.textContent = v;
+
+        if (i === 7) {
+          cell.style.color =
+            r.remaining > 0 ? "#c62828" : "#16805d";
+        }
+      });
+
+      const actions = row.insertCell();
+
+      const b = button(
+        "تسجيل دفعة",
+        "#155d45",
+        () => pay(r, b)
+      );
+
+      b.disabled = r.remaining <= 0;
+
+      actions.append(
+        b,
+        button(
+          "سجل الدفعات",
+          "#a67c25",
+          () => showDetails(r)
+        )
+      );
+    }
+
+    if (!list.length) {
+
+      const cell = rows.insertRow().insertCell();
+
+      cell.colSpan = 10;
+      cell.textContent = "لا توجد فواتير مطابقة";
+    }
+  }
+
+  async function refresh() {
+
+    const [purchases, suppliers, reps, allPayments] =
+      await Promise.all([
+        getAll("purchases"),
+        getAll("suppliers"),
+        getAll("representatives"),
+        getAll("supplier_payments")
+      ]);
+
+    if (!rows.isConnected) return;
+
+    payments = allPayments;
+
+    records = purchases.map(p => {
+
+      const rep = reps.find(x =>
+        String(x.id) === String(p.representative_id)
+      );
+
+      const supplier = suppliers.find(x =>
+        String(x.id) ===
+        String(p.supplier_id ?? rep?.supplier_id)
+      );
+
+      const total = cents(p.total_amount);
+
+      const paid = payments.filter(x =>
+        String(x.purchase_id) === String(p.id)
+      ).reduce(
+        (a, x) => a + cents(x.amount), 0
+      );
+
+      return {
+        id: p.id,
+        supplier: supplier?.name ||
+          supplier?.company_name || "—",
+        rep: rep?.full_name || "—",
+        invoice: p.invoice_number || "—",
+        date: date(p.created_at),
+        total,
+        paid,
+        remaining: total - paid
+      };
+    });
+
+    render();
+  }
+
+  search.oninput = render;
+  status.onchange = render;
+
+  $("spRefresh").onclick = async () => {
+
+    if (busy) return;
+
+    busy = true;
+
+    try {
+      await refresh();
+      notify("تم تحديث البيانات");
+    } catch (e) {
+      notify(e.message, true);
+    } finally {
+      busy = false;
+    }
+  };
+
+  $("spPrint").onclick = () => {
+
+    const headers = [
+      "رقم العملية",
+      "المورد",
+      "المندوب",
+      "رقم الفاتورة",
+      "التاريخ",
+      "الإجمالي",
+      "المدفوع",
+      "المتبقي",
+      "الحالة"
+    ];
+
+    printTable(
+      "كشف حساب دفعات الموردين",
+      headers,
+      filtered().map(values)
+    );
+  };
+
+  try {
+
+    await refresh();
+
+  } catch (e) {
+
+    notify(e.message, true);
+  }
 }
