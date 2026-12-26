@@ -99,14 +99,14 @@ async function openApp(user) {
 
   const { data, error } = await db
     .from("profiles")
-    .select("id, full_name, role")
+   .select("id, full_name, role, is_active")
     .eq("id", user.id)
     .single();
 
-  if (error || !data) {
+ if (error || !data || data.is_active !== true) {
     await db.auth.signOut();
-    throw new Error("تعذر التحقق من صلاحيات الحساب");
-  }
+    throw new Error("الحساب معطل أو تعذر التحقق من صلاحياته");
+}
 
   currentUser = user;
   currentProfile = data;
@@ -215,8 +215,10 @@ async function openPage(page) {
 
 } else if (page === "reports") {
     await loadReports();
-  } else if (page === "alerts") {
+ } else if (page === "alerts") {
     await loadAlerts();
+} else if (page === "users") {
+    await loadUsers();
   } else {
     const content = $("pageContent");
     content.replaceChildren();
@@ -4201,4 +4203,446 @@ async function loadAlerts() {
   const tasks=[['الصلاحية',async()=>{const rows=await all(()=>db.from('inventory_items').select('id,product_id,serial_number,expiry_date').eq('status','available').lte('expiry_date',limit).order('id'));for(const r of rows){const expired=r.expiry_date<today;add(expired?'critical':'warning',expired?'انتهاء الصلاحية':'قرب انتهاء الصلاحية',`باركود: ${r.serial_number||r.id} | الصنف: ${r.product_id} | التاريخ: ${r.expiry_date}`,'expiry-'+r.id);}}],['المخزون',async()=>{const rows=await all(()=>db.from('low_stock').select('*').order('product_name'));for(const r of rows){if(r.available_quantity==null)throw Error('حقل الكمية غير متاح');const n=Number(r.available_quantity);add(n<=0?'critical':'warning',n<=0?'نفاد المخزون':'انخفاض المخزون',`${r.product_name} | المتاح: ${n} | الحد الأدنى: ${r.min_stock}`, 'stock-'+(r.product_id||r.product_name));}}],['الموردون',async()=>{const rows=await all(()=>db.from('supplier_balances').select('*').order('supplier_name'));for(const r of rows)if(Number(r.remaining_balance)>0)add('info','رصيد مستحق للمورد',`${r.supplier_name} | ${money(r.remaining_balance)}`,'supplier-'+(r.supplier_id||r.supplier_name));}],['الأرباح',async()=>{const {data,error}=await db.from('financial_summary').select('net_profit').maybeSingle();if(error)throw error;if(!data||data.net_profit==null)throw Error('الملخص غير متاح');if(Number(data.net_profit)<0)add('critical','خسارة مالية إجمالية',money(Math.abs(Number(data.net_profit))),'loss');}]];
   try{await Promise.all(tasks.map(async([name,fn])=>{try{await fn();}catch(e){errors.push(name+': '+e.message);}}));if(!active())return;alerts=next.sort((a,b)=>['critical','warning','info'].indexOf(a.level)-['critical','warning','info'].indexOf(b.level));render();el('caMessage').textContent=errors.length?'تحميل جزئي — '+errors.join(' | '):'تم تحديث التنبيهات بنجاح';}finally{busy=false;if(active())el('caRefresh').disabled=false;}}
   el('caFilter').onchange=render;el('caRefresh').onclick=refresh;const timer=setInterval(()=>{if(!active()){clearInterval(timer);return;}refresh();},60000);await refresh();
+}
+// إدارة المستخدمين - حوامض سيلين
+async function loadUsers() {
+  const root = $("pageContent");
+
+  if (currentProfile?.role !== "admin") {
+    root.textContent = "هذا القسم للمدير فقط";
+    return;
+  }
+
+  root.innerHTML = `
+    <section id="celUsers" dir="rtl">
+
+      <style>
+        #celUsers .card {
+          background: white;
+          padding: 20px;
+          border-radius: 14px;
+          margin: 12px 0;
+        }
+
+        #celUsers input,
+        #celUsers select {
+          padding: 10px;
+          border: 1px solid #ccdcd3;
+          border-radius: 8px;
+          margin: 5px;
+        }
+
+        #celUsers button {
+          background: #164e3b;
+          color: white;
+          padding: 9px 14px;
+          border: 0;
+          border-radius: 7px;
+          margin: 4px;
+          cursor: pointer;
+        }
+
+        #celUsers button:disabled {
+          opacity: .5;
+        }
+
+        #celUsers td,
+        #celUsers th {
+          padding: 12px;
+          text-align: right;
+        }
+
+        #celUsers th {
+          background: #164e3b;
+          color: white;
+        }
+      </style>
+
+      <div class="card">
+
+        <h2>إدارة المستخدمين | حوامض سيلين</h2>
+
+        <p>
+          إدارة الحسابات المسجلة.
+          إنشاء حساب جديد يتم من Supabase Authentication.
+        </p>
+
+        <div id="cuStats"></div>
+
+        <input
+          id="cuSearch"
+          placeholder="البحث بالاسم أو الصلاحية"
+        >
+
+        <select id="cuFilter">
+          <option value="all">جميع الحسابات</option>
+          <option value="active">نشطة</option>
+          <option value="inactive">معطلة</option>
+        </select>
+
+        <button id="cuRefresh">
+          تحديث البيانات
+        </button>
+
+        <p id="cuMessage" role="status"></p>
+
+      </div>
+
+      <div class="card" style="overflow:auto">
+
+        <table style="width:100%;border-collapse:collapse">
+
+          <thead>
+            <tr>
+              <th>الاسم</th>
+              <th>الصلاحية</th>
+              <th>الحالة</th>
+              <th>تاريخ الإنشاء</th>
+              <th>الإجراءات</th>
+            </tr>
+          </thead>
+
+          <tbody id="cuRows"></tbody>
+
+        </table>
+
+      </div>
+
+      <div class="card" id="cuEdit" hidden>
+
+        <h3>تعديل المستخدم</h3>
+
+        <form id="cuForm">
+
+          <label>
+            الاسم
+            <input
+              name="full_name"
+              required
+              maxlength="150"
+            >
+          </label>
+
+          <label>
+            الصلاحية
+            <select name="role"></select>
+          </label>
+
+          <button type="submit">
+            حفظ التعديل
+          </button>
+
+          <button type="button" id="cuCancel">
+            إلغاء
+          </button>
+
+        </form>
+
+      </div>
+
+    </section>
+  `;
+
+  const panel = $("celUsers");
+  const el = id => panel.querySelector("#" + id);
+  const form = el("cuForm");
+  const owner = currentUser.id;
+
+  const active = () =>
+    panel.isConnected &&
+    currentUser?.id === owner &&
+    currentProfile?.role === "admin";
+
+  const roleName = role => ({
+    admin: "مدير المحل",
+    cashier: "كاشير"
+  })[role] || role;
+
+  let users = [];
+  let editing = null;
+  let busy = false;
+
+  function message(text) {
+    if (active()) {
+      el("cuMessage").textContent = text;
+    }
+  }
+
+  function reset() {
+    editing = null;
+    el("cuEdit").hidden = true;
+    form.reset();
+  }
+
+  function render() {
+
+    if (!active()) return;
+
+    el("cuStats").textContent =
+      `الإجمالي: ${users.length} | ` +
+      `نشطة: ${users.filter(u => u.is_active).length} | ` +
+      `معطلة: ${users.filter(u => !u.is_active).length}`;
+
+    const q = el("cuSearch").value.trim().toLowerCase();
+    const f = el("cuFilter").value;
+    const body = el("cuRows");
+
+    body.replaceChildren();
+
+    const filtered = users.filter(u =>
+      (
+        f === "all" ||
+        (f === "active" ? u.is_active : !u.is_active)
+      ) &&
+      [
+        u.full_name,
+        u.role,
+        roleName(u.role)
+      ].some(v =>
+        String(v).toLowerCase().includes(q)
+      )
+    );
+
+    for (const u of filtered) {
+
+      const row = body.insertRow();
+
+      const values = [
+        u.full_name,
+        roleName(u.role),
+        u.is_active ? "نشط" : "معطل",
+        u.created_at
+          ? new Date(u.created_at).toLocaleDateString(
+              "ar-SA",
+              {
+                calendar: "gregory",
+                timeZone: "Asia/Riyadh"
+              }
+            )
+          : "—"
+      ];
+
+      for (const value of values) {
+        row.insertCell().textContent = value;
+      }
+
+      const cell = row.insertCell();
+
+      const editButton = document.createElement("button");
+
+      editButton.textContent = "تعديل";
+      editButton.disabled = busy;
+
+      editButton.onclick = () => {
+
+        if (busy) return;
+
+        editing = u;
+
+        form.elements.full_name.value = u.full_name;
+
+        const select = form.elements.role;
+
+        select.replaceChildren();
+
+        for (const role of new Set([
+          "admin",
+          "cashier",
+          u.role
+        ])) {
+          select.add(new Option(roleName(role), role));
+        }
+
+        select.value = u.role;
+        select.disabled = u.id === owner;
+
+        el("cuEdit").hidden = false;
+      };
+
+      cell.append(editButton);
+
+      const toggleButton = document.createElement("button");
+
+      toggleButton.textContent =
+        u.is_active ? "تعطيل" : "تفعيل";
+
+      toggleButton.disabled =
+        busy || u.id === owner;
+
+      toggleButton.onclick = () => {
+
+        if (
+          !busy &&
+          u.id !== owner &&
+          confirm("تأكيد تغيير حالة الحساب؟")
+        ) {
+          save(u.id, {
+            is_active: !u.is_active
+          });
+        }
+      };
+
+      cell.append(toggleButton);
+    }
+
+    if (!body.rows.length) {
+      const cell = body.insertRow().insertCell();
+      cell.colSpan = 5;
+      cell.textContent = "لا توجد حسابات مطابقة";
+    }
+  }
+
+  async function refresh() {
+
+    const result = [];
+
+    for (let i = 0; ; i += 500) {
+
+      const { data, error } = await db
+        .from("profiles")
+        .select(
+          "id,full_name,role,is_active,created_at,updated_at"
+        )
+        .order("id")
+        .range(i, i + 499);
+
+      if (error) throw error;
+
+      result.push(...data);
+
+      if (data.length < 500) break;
+    }
+
+    users = result;
+    render();
+  }
+
+  async function run(fn) {
+
+    if (busy || !active()) return;
+
+    busy = true;
+
+    el("cuRefresh").disabled = true;
+
+    form.querySelector(
+      '[type="submit"]'
+    ).disabled = true;
+
+    render();
+
+    try {
+
+      await fn();
+
+    } catch (error) {
+
+      message("تعذر التنفيذ: " + error.message);
+
+    } finally {
+
+      busy = false;
+
+      if (active()) {
+
+        el("cuRefresh").disabled = false;
+
+        form.querySelector(
+          '[type="submit"]'
+        ).disabled = false;
+
+        render();
+      }
+    }
+  }
+
+  function save(id, patch) {
+
+    return run(async () => {
+
+      if (
+        id === owner &&
+        (
+          patch.is_active === false ||
+          ("role" in patch && patch.role !== "admin")
+        )
+      ) {
+        throw new Error(
+          "لا يمكن تعطيل حسابك أو تغيير صلاحيته"
+        );
+      }
+
+      const { data, error } = await db
+        .from("profiles")
+        .update({
+          ...patch,
+          updated_at: new Date().toISOString()
+        })
+        .eq("id", id)
+        .select("id,full_name")
+        .single();
+
+      if (error) throw error;
+
+      if (id === owner && active()) {
+
+        currentProfile.full_name = data.full_name;
+
+        $("userInfo").textContent = data.full_name;
+      }
+
+      if (active()) {
+
+        reset();
+
+        message("تم حفظ التعديل بنجاح");
+
+        await refresh();
+      }
+    });
+  }
+
+  form.onsubmit = event => {
+
+    event.preventDefault();
+
+    if (!editing || busy) return;
+
+    const name =
+      form.elements.full_name.value.trim();
+
+    if (!name) {
+      return message("أدخل اسم المستخدم");
+    }
+
+    save(editing.id, {
+      full_name: name,
+      ...(
+        editing.id === owner
+          ? {}
+          : { role: form.elements.role.value }
+      )
+    });
+  };
+
+  el("cuCancel").onclick = reset;
+
+  el("cuSearch").oninput = render;
+
+  el("cuFilter").onchange = render;
+
+  el("cuRefresh").onclick = () =>
+    run(async () => {
+
+      await refresh();
+
+      message("تم تحديث القائمة بنجاح");
+    });
+
+  await run(async () => {
+
+    await refresh();
+
+    message("تم تحميل المستخدمين بنجاح");
+  });
 }
