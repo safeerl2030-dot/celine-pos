@@ -2640,7 +2640,7 @@ async function loadPOS() {
 
     try {
       const { data: items, error } = await db
-        .from("inventory_items")
+        .from("pos_inventory")
         .select("id,product_id,serial_number,expiry_date")
         .eq("status", "available")
         .eq("serial_number", code)
@@ -2652,7 +2652,7 @@ async function loadPOS() {
 
       if (!item) {
         const { data: product, error: pe } = await db
-          .from("products")
+          .from("pos_products")
           .select("id")
           .eq("barcode", code)
           .eq("is_active", true)
@@ -2662,7 +2662,7 @@ async function loadPOS() {
 
         if (product) {
           const { data: stock, error: se } = await db
-            .from("inventory_items")
+            .from("pos_inventory")
             .select("id,product_id,serial_number,expiry_date")
             .eq("product_id", product.id)
             .eq("status", "available")
@@ -2698,7 +2698,7 @@ async function loadPOS() {
       }
 
       const { data: product, error: pe } = await db
-        .from("products")
+        .from("pos_products")
         .select("name,sale_price,is_active")
         .eq("id", item.product_id)
         .single();
@@ -4370,7 +4370,9 @@ async function loadUsers() {
 
   const roleName = role => ({
     admin: "مدير المحل",
-    cashier: "كاشير"
+    cashier: "كاشير",
+    accountant: "محاسب",
+    warehouse: "مسؤول المخزون"
   })[role] || role;
 
   let users = [];
@@ -4463,6 +4465,8 @@ async function loadUsers() {
         for (const role of new Set([
           "admin",
           "cashier",
+          "accountant",
+          "warehouse",
           u.role
         ])) {
           select.add(new Option(roleName(role), role));
