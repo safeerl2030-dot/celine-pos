@@ -219,7 +219,9 @@ async function openPage(page) {
     await loadAlerts();
 } else if (page === "users") {
     await loadUsers();
-  } else {
+} else if (page === "settings") {
+    await loadStoreSettings();
+} else {
     const content = $("pageContent");
     content.replaceChildren();
 
@@ -4645,4 +4647,333 @@ async function loadUsers() {
 
     message("تم تحميل المستخدمين بنجاح");
   });
+}
+
+
+// ======================================
+// إعدادات حوامض سيلين
+// ======================================
+
+async function loadStoreSettings() {
+
+  if (!currentUser || currentProfile?.role !== "admin") {
+    notify("ليس لديك صلاحية للإعدادات", true);
+    return;
+  }
+
+  $("pageContent").innerHTML = `
+    <div style="background:white;padding:24px;border-radius:14px;direction:rtl">
+
+      <h2 style="color:#104c39">
+        ⚙️ إعدادات حوامض سيلين
+      </h2>
+
+      <p>إدارة بيانات المحل وإعدادات النظام</p>
+
+      <form id="storeSettingsForm">
+
+        <style>
+          #storeSettingsForm .settings-grid {
+            display:grid;
+            grid-template-columns:repeat(auto-fit,minmax(240px,1fr));
+            gap:16px;
+          }
+
+          #storeSettingsForm label {
+            display:block;
+            margin-bottom:6px;
+            font-weight:bold;
+          }
+
+          #storeSettingsForm input:not([type="checkbox"]),
+          #storeSettingsForm select,
+          #storeSettingsForm textarea {
+            width:100%;
+            padding:12px;
+            border:1px solid #d1d5db;
+            border-radius:8px;
+            box-sizing:border-box;
+          }
+
+          #storeSettingsForm h3 {
+            background:#104c39;
+            color:white;
+            padding:12px;
+            border-radius:8px;
+            margin-top:24px;
+          }
+
+          #storeSettingsForm button {
+            background:#104c39;
+            color:white;
+            padding:12px 24px;
+            border:0;
+            border-radius:8px;
+            cursor:pointer;
+          }
+
+          #storeSettingsForm button:disabled {
+            opacity:.5;
+            cursor:not-allowed;
+          }
+        </style>
+
+        <h3>🏪 بيانات المحل</h3>
+
+        <div class="settings-grid">
+
+          <div>
+            <label>اسم المحل</label>
+            <input id="stName" required>
+          </div>
+
+          <div>
+            <label>السجل التجاري</label>
+            <input id="stCR">
+          </div>
+
+          <div>
+            <label>الرقم الضريبي</label>
+            <input id="stTaxNumber">
+          </div>
+
+          <div>
+            <label>رقم الجوال</label>
+            <input id="stPhone" type="tel">
+          </div>
+
+          <div>
+            <label>عنوان المحل</label>
+            <input id="stAddress">
+          </div>
+
+          <div>
+            <label>رابط شعار المحل</label>
+            <input id="stLogo" type="url">
+          </div>
+
+        </div>
+
+        <h3>🧾 إعدادات الفواتير والضريبة</h3>
+
+        <div class="settings-grid">
+
+          <div>
+            <label>العملة</label>
+            <select id="stCurrency">
+              <option value="SAR">الريال السعودي</option>
+            </select>
+          </div>
+
+          <div>
+            <label>نسبة الضريبة %</label>
+            <input id="stTaxRate" type="number"
+              min="0" max="100" step="0.01" required>
+          </div>
+
+          <div>
+            <label>مقاس ورق الفاتورة</label>
+            <select id="stPaper">
+              <option value="80mm">80mm</option>
+              <option value="58mm">58mm</option>
+              <option value="A4">A4</option>
+            </select>
+          </div>
+
+          <div>
+            <label>ضريبة القيمة المضافة</label>
+            <label>
+              <input id="stTaxEnabled" type="checkbox">
+              تفعيل الضريبة
+            </label>
+          </div>
+
+        </div>
+
+        <div style="margin-top:16px">
+          <label>عبارة أسفل الفاتورة</label>
+          <textarea id="stFooter" rows="3"></textarea>
+        </div>
+
+        <h3>🏷️ إعدادات الباركود</h3>
+
+        <div class="settings-grid">
+          <div>
+            <label>بادئة الباركود التسلسلي</label>
+            <input id="stBarcode" required
+              pattern="[A-Za-z0-9]+">
+          </div>
+        </div>
+
+        <h3>📦 إعدادات المخزون والتنبيهات</h3>
+
+        <div class="settings-grid">
+
+          <div>
+            <label>الحد الأدنى للمخزون</label>
+            <input id="stStock" type="number"
+              min="0" step="1" required>
+          </div>
+
+          <div>
+            <label>التنبيه قبل انتهاء الصلاحية بالأيام</label>
+            <input id="stExpiry" type="number"
+              min="0" step="1" required>
+          </div>
+
+        </div>
+
+        <div style="margin-top:25px">
+
+          <button type="submit" id="stSave" disabled>
+            💾 حفظ جميع الإعدادات
+          </button>
+
+          <button type="button" id="stReload">
+            🔄 تحديث البيانات
+          </button>
+
+        </div>
+
+        <p id="stMessage"></p>
+        <p id="stUpdated" style="color:#777"></p>
+
+      </form>
+
+    </div>
+  `;
+
+  const form = $("storeSettingsForm");
+  const message = $("stMessage");
+  const saveButton = $("stSave");
+
+  $("stReload").onclick = loadStoreSettings;
+
+  try {
+
+    message.textContent = "جاري تحميل الإعدادات...";
+
+    const { data, error } = await db
+      .from("store_settings")
+      .select("*")
+      .eq("id", 1)
+      .single();
+
+    if (error) throw error;
+
+    if (!form.isConnected) return;
+
+    $("stName").value = data.store_name ?? "";
+    $("stCR").value = data.commercial_registration ?? "";
+    $("stTaxNumber").value = data.tax_number ?? "";
+    $("stPhone").value = data.phone ?? "";
+    $("stAddress").value = data.address ?? "";
+    $("stLogo").value = data.logo_url ?? "";
+    $("stCurrency").value = data.currency ?? "SAR";
+    $("stTaxEnabled").checked = data.tax_enabled === true;
+    $("stTaxRate").value = data.tax_rate ?? 15;
+    $("stFooter").value = data.invoice_footer ?? "";
+    $("stPaper").value = data.paper_size ?? "80mm";
+    $("stBarcode").value = data.barcode_prefix ?? "CEL";
+    $("stStock").value = data.low_stock_limit ?? 5;
+    $("stExpiry").value = data.expiry_alert_days ?? 30;
+
+    $("stUpdated").textContent = data.updated_at
+      ? "آخر تحديث: " + new Date(data.updated_at)
+          .toLocaleString("ar-SA", {
+            timeZone: "Asia/Riyadh",
+            calendar: "gregory"
+          })
+      : "";
+
+    message.style.color = "green";
+    message.textContent = "تم تحميل الإعدادات بنجاح";
+
+    saveButton.disabled = false;
+
+  } catch (error) {
+
+    message.style.color = "red";
+    message.textContent = error.message;
+    return;
+
+  }
+
+  form.onsubmit = async function(e) {
+
+    e.preventDefault();
+
+    if (!currentUser || currentProfile?.role !== "admin") {
+      message.textContent = "ليس لديك صلاحية";
+      return;
+    }
+
+    saveButton.disabled = true;
+
+    try {
+
+      const settings = {
+
+        store_name: $("stName").value.trim(),
+        commercial_registration: $("stCR").value.trim(),
+        tax_number: $("stTaxNumber").value.trim(),
+        phone: $("stPhone").value.trim(),
+        address: $("stAddress").value.trim(),
+        logo_url: $("stLogo").value.trim(),
+        currency: $("stCurrency").value,
+        tax_enabled: $("stTaxEnabled").checked,
+        tax_rate: Number($("stTaxRate").value),
+        invoice_footer: $("stFooter").value.trim(),
+        paper_size: $("stPaper").value,
+        barcode_prefix: $("stBarcode").value.trim(),
+        low_stock_limit: Number($("stStock").value),
+        expiry_alert_days: Number($("stExpiry").value),
+        updated_at: new Date().toISOString()
+
+      };
+
+      if (!settings.store_name) {
+        throw new Error("يرجى إدخال اسم المحل");
+      }
+
+      message.textContent = "جاري حفظ الإعدادات...";
+
+      const { data, error } = await db
+        .from("store_settings")
+        .update(settings)
+        .eq("id", 1)
+        .select("id, updated_at")
+        .single();
+
+      if (error) throw error;
+
+      if (!data) {
+        throw new Error("لم يتم تحديث الإعدادات");
+      }
+
+      message.style.color = "green";
+      message.textContent = "تم حفظ جميع الإعدادات بنجاح ✓";
+
+      if (form.isConnected) {
+        $("stUpdated").textContent =
+          "آخر تحديث: " + new Date(data.updated_at)
+            .toLocaleString("ar-SA", {
+              timeZone: "Asia/Riyadh",
+              calendar: "gregory"
+            });
+      }
+
+    } catch (error) {
+
+      message.style.color = "red";
+      message.textContent = "تعذر الحفظ: " + error.message;
+
+    } finally {
+
+      saveButton.disabled = false;
+
+    }
+
+  };
+
 }
