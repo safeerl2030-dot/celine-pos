@@ -173,9 +173,21 @@ async function openPage(page) {
 
     await loadDashboard();
 
-  } else if (page === "products") {
+ } else if (page === "products") {
 
   await loadProducts();
+
+} else if (page === "suppliers") {
+
+  await loadSuppliers();
+
+} else if (page === "representatives") {
+
+  await loadRepresentatives();
+
+} else if (page === "purchases") {
+
+  await loadPurchases();
 
 } else {
 
@@ -501,4 +513,551 @@ async function fetchProducts() {
 
   }
 
+}
+
+
+// إدارة الموردين
+
+async function loadSuppliers() {
+
+  $("pageContent").innerHTML = `
+    <h2>إدارة الموردين</h2>
+
+    <form id="supplierForm">
+
+      <label>اسم المورد أو الشركة</label>
+      <input id="supplierName" required>
+
+      <label>رقم الجوال</label>
+      <input id="supplierPhone" type="tel">
+
+      <label>العنوان</label>
+      <input id="supplierAddress">
+
+      <label>الملاحظات</label>
+      <input id="supplierNotes">
+
+      <button type="submit">حفظ المورد</button>
+
+    </form>
+
+    <hr>
+
+    <h3>قائمة الموردين</h3>
+
+    <table style="width:100%">
+      <thead>
+        <tr>
+          <th>اسم المورد</th>
+          <th>الجوال</th>
+          <th>العنوان</th>
+          <th>الملاحظات</th>
+        </tr>
+      </thead>
+      <tbody id="suppliersTable"></tbody>
+    </table>
+  `;
+
+  $("supplierForm").onsubmit = async (e) => {
+
+    e.preventDefault();
+
+    const form = e.currentTarget;
+    const button = form.querySelector("button");
+    button.disabled = true;
+
+    try {
+
+      const name = $("supplierName").value.trim();
+
+      if (!name) throw new Error("أدخل اسم المورد");
+
+      const { error } = await db
+        .from("suppliers")
+        .insert({
+          name,
+          phone: $("supplierPhone").value.trim(),
+          address: $("supplierAddress").value.trim(),
+          notes: $("supplierNotes").value.trim()
+        });
+
+      if (error) throw error;
+
+      notify("تم حفظ المورد بنجاح");
+
+      if (form.isConnected) await loadSuppliers();
+
+    } catch (error) {
+
+      notify(error.message, true);
+
+    } finally {
+
+      button.disabled = false;
+
+    }
+  };
+
+  const table = $("suppliersTable");
+
+  const { data, error } = await db
+    .from("suppliers")
+    .select("*")
+    .order("id", { ascending: false });
+
+  if (error) {
+    notify(error.message, true);
+    return;
+  }
+
+  for (const s of data || []) {
+
+    const row = table.insertRow();
+
+    [
+      s.name,
+      s.phone,
+      s.address,
+      s.notes
+    ].forEach(value => {
+
+      row.insertCell().textContent = value || "—";
+
+    });
+  }
+}
+
+// إدارة مناديب الموردين
+
+async function loadRepresentatives() {
+
+  $("pageContent").innerHTML = `
+    <h2>إدارة مناديب الموردين</h2>
+
+    <form id="repForm">
+
+      <label>اسم المورد</label>
+      <select id="repSupplier" required>
+        <option value="">اختر المورد</option>
+      </select>
+
+      <label>اسم المندوب</label>
+      <input id="repName" required>
+
+      <label>رقم الجوال</label>
+      <input id="repPhone" type="tel">
+
+      <label>الملاحظات</label>
+      <input id="repNotes">
+
+      <button type="submit">حفظ المندوب</button>
+
+    </form>
+
+    <hr>
+
+    <h3>قائمة المناديب</h3>
+
+    <table style="width:100%">
+      <thead>
+        <tr>
+          <th>اسم المندوب</th>
+          <th>المورد</th>
+          <th>الجوال</th>
+          <th>الملاحظات</th>
+        </tr>
+      </thead>
+      <tbody id="repsTable"></tbody>
+    </table>
+  `;
+
+  const form = $("repForm");
+
+  const { data: suppliers, error: supplierError } =
+    await db.from("suppliers").select("id,name");
+
+  if (!form.isConnected) return;
+
+  if (supplierError) {
+    notify(supplierError.message, true);
+    return;
+  }
+
+  for (const s of suppliers || []) {
+
+    $("repSupplier").add(
+      new Option(s.name, s.id)
+    );
+
+  }
+
+  form.onsubmit = async (e) => {
+
+    e.preventDefault();
+
+    const button = form.querySelector("button");
+    button.disabled = true;
+
+    try {
+
+      const full_name = $("repName").value.trim();
+
+      if (!full_name) {
+        throw new Error("أدخل اسم المندوب");
+      }
+
+      const { error } = await db
+        .from("representatives")
+        .insert({
+          supplier_id: $("repSupplier").value,
+          full_name,
+          phone: $("repPhone").value.trim(),
+          notes: $("repNotes").value.trim()
+        });
+
+      if (error) throw error;
+
+      notify("تم حفظ المندوب بنجاح");
+
+      if (form.isConnected) {
+        await loadRepresentatives();
+      }
+
+    } catch (error) {
+
+      notify(error.message, true);
+
+    } finally {
+
+      button.disabled = false;
+
+    }
+  };
+
+  const table = $("repsTable");
+
+  const { data, error } = await db
+    .from("representatives")
+    .select("*")
+    .order("id", { ascending: false });
+
+  if (error) {
+    notify(error.message, true);
+    return;
+  }
+
+  for (const r of data || []) {
+
+    const supplier = (suppliers || []).find(
+      s => s.id === r.supplier_id
+    );
+
+    const row = table.insertRow();
+
+    [
+      r.full_name,
+      supplier?.name,
+      r.phone,
+      r.notes
+    ].forEach(value => {
+
+      row.insertCell().textContent = value || "—";
+
+    });
+  }
+}
+
+// استلام البضاعة
+
+async function loadPurchases() {
+
+  if (currentProfile?.role !== "admin") {
+
+    $("pageContent").textContent =
+      "استلام البضاعة متاح لمدير المحل فقط";
+
+    return;
+  }
+
+  $("pageContent").innerHTML = `
+    <h2>استلام البضاعة</h2>
+
+    <form id="purchaseForm">
+
+      <label>اسم الصنف</label>
+      <select id="purchaseProduct" required>
+        <option value="">اختر الصنف</option>
+      </select>
+
+      <label>المورد</label>
+      <select id="purchaseSupplier" required>
+        <option value="">اختر المورد</option>
+      </select>
+
+      <label>المندوب</label>
+      <select id="purchaseRep">
+        <option value="">بدون مندوب</option>
+      </select>
+
+      <label>رقم فاتورة الشراء</label>
+      <input id="purchaseInvoice">
+
+      <label>الكمية المستلمة</label>
+      <input id="purchaseQty"
+        type="number" min="1" max="10000"
+        step="1" required>
+
+      <label>تكلفة شراء القطعة</label>
+      <input id="purchaseCost"
+        type="number" min="0"
+        step="0.01" required>
+
+      <label>تاريخ انتهاء الصلاحية</label>
+      <input id="purchaseExpiry" type="date">
+
+      <h3>
+        إجمالي التكلفة:
+        <span id="purchaseTotal">0.00</span>
+        ريال
+      </h3>
+
+      <button type="submit">
+        حفظ واستلام البضاعة
+      </button>
+
+    </form>
+
+    <hr>
+
+    <div id="receivedItems"></div>
+  `;
+
+  const form = $("purchaseForm");
+
+  const results = await Promise.all([
+
+    db.from("products")
+      .select("id,name,purchase_price")
+      .eq("is_active", true),
+
+    db.from("suppliers")
+      .select("id,name"),
+
+    db.from("representatives")
+      .select("id,full_name,supplier_id")
+
+  ]);
+
+  if (!form.isConnected) return;
+
+  const failed = results.find(r => r.error);
+
+  if (failed) {
+
+    notify(failed.error.message, true);
+    return;
+
+  }
+
+  const products = results[0].data || [];
+  const suppliers = results[1].data || [];
+  const reps = results[2].data || [];
+
+  for (const p of products) {
+
+    $("purchaseProduct").add(
+      new Option(p.name, p.id)
+    );
+
+  }
+
+  for (const s of suppliers) {
+
+    $("purchaseSupplier").add(
+      new Option(s.name, s.id)
+    );
+
+  }
+
+  function calculateTotal() {
+
+    const qty = Number($("purchaseQty").value);
+    const cost = Number($("purchaseCost").value);
+
+    $("purchaseTotal").textContent =
+      (qty * cost).toFixed(2);
+
+  }
+
+  $("purchaseProduct").onchange = () => {
+
+    const product = products.find(
+      p => String(p.id) ===
+        $("purchaseProduct").value
+    );
+
+    $("purchaseCost").value =
+      product?.purchase_price ?? "";
+
+    calculateTotal();
+
+  };
+
+  $("purchaseSupplier").onchange = () => {
+
+    const select = $("purchaseRep");
+
+    select.replaceChildren(
+      new Option("بدون مندوب", "")
+    );
+
+    for (const r of reps) {
+
+      if (
+        String(r.supplier_id) ===
+        $("purchaseSupplier").value
+      ) {
+
+        select.add(
+          new Option(r.full_name, r.id)
+        );
+
+      }
+    }
+  };
+
+  $("purchaseQty").oninput = calculateTotal;
+  $("purchaseCost").oninput = calculateTotal;
+
+  form.onsubmit = async (e) => {
+
+    e.preventDefault();
+
+    const button = form.querySelector("button");
+    button.disabled = true;
+
+    let saved = false;
+
+    try {
+
+      const quantity =
+        Number($("purchaseQty").value);
+
+      const cost =
+        Number($("purchaseCost").value);
+
+      if (
+        !Number.isInteger(quantity) ||
+        quantity < 1 ||
+        quantity > 10000
+      ) {
+
+        throw new Error("الكمية غير صحيحة");
+
+      }
+
+      if (!Number.isFinite(cost) || cost < 0) {
+
+        throw new Error("تكلفة الشراء غير صحيحة");
+
+      }
+
+      if (!confirm("هل تريد تأكيد استلام البضاعة؟")) {
+        return;
+      }
+
+      const { data: purchaseId, error } =
+        await db.rpc("receive_stock", {
+
+          p_product_id:
+            $("purchaseProduct").value,
+
+          p_supplier_id:
+            $("purchaseSupplier").value,
+
+          p_representative_id:
+            $("purchaseRep").value || null,
+
+          p_quantity: quantity,
+
+          p_purchase_price: cost,
+
+          p_invoice_number:
+            $("purchaseInvoice").value.trim() || null,
+
+          p_expiry_date:
+            $("purchaseExpiry").value || null
+
+        });
+
+      if (error) throw error;
+
+      saved = true;
+
+      notify(
+        "تم استلام البضاعة بنجاح. رقم العملية: "
+        + purchaseId
+      );
+
+      if (!form.isConnected) return;
+
+      form.reset();
+
+      $("purchaseRep").replaceChildren(
+        new Option("بدون مندوب", "")
+      );
+
+      calculateTotal();
+
+      const box = $("receivedItems");
+
+      box.textContent =
+        "تم تسجيل " + quantity +
+        " قطعة في المخزون. رقم العملية: " +
+        purchaseId;
+
+      const { data: items, error: itemsError } =
+        await db.from("inventory_items")
+          .select("serial_number")
+          .eq("purchase_id", purchaseId)
+          .order("id")
+          .limit(100);
+
+      if (itemsError) throw itemsError;
+
+      if (!box.isConnected) return;
+
+      const heading = document.createElement("h3");
+
+      heading.textContent =
+        "الأرقام التسلسلية - أول 100 قطعة كحد أقصى";
+
+      box.appendChild(heading);
+
+      for (const item of items || []) {
+
+        const line = document.createElement("p");
+
+        line.textContent = item.serial_number;
+
+        box.appendChild(line);
+
+      }
+
+    } catch (error) {
+
+      notify(
+        saved
+          ? "تم الحفظ ولكن تعذر عرض الأرقام: " +
+            error.message
+          : "تعذر الاستلام: " + error.message,
+        true
+      );
+
+    } finally {
+
+      button.disabled = false;
+
+    }
+  };
 }
