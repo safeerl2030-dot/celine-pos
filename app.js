@@ -213,7 +213,9 @@ async function openPage(page) {
 
     await loadExpenses();
 
-} else {
+} else if (page === "reports") {
+    await loadReports();
+  } else {
     const content = $("pageContent");
     content.replaceChildren();
 
@@ -4127,4 +4129,56 @@ async function loadExpenses() {
 
         message(error.message, true);
     }
+}
+
+
+// التقارير الشاملة — قراءة فقط
+async function loadReports() {
+  const root = $('pageContent');
+  if (currentProfile?.role !== 'admin') { root.textContent = 'التقارير المالية متاحة لمدير المحل فقط'; return; }
+  const money = n => Number(n).toFixed(2);
+  const sum = (rows,k) => rows.reduce((a,r)=>a+Math.round(Number(r[k]??0)*100),0)/100;
+  const date = v => v ? new Date(v).toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'}) : '—';
+  const today = date(new Date());
+  const configs = {
+    daily:['المبيعات اليومية','daily_sales','sale_date',[['sale_date','اليوم'],['invoice_count','الفواتير'],['sold_quantity','القطع'],['revenue','المبيعات',1],['cost','التكلفة',1],['gross_profit','الربح قبل المرتجعات والمصروفات',1]]],
+    monthly:['المبيعات الشهرية','daily_sales','sale_date',[['sale_date','الشهر'],['invoice_count','الفواتير'],['sold_quantity','القطع'],['revenue','المبيعات',1],['cost','التكلفة',1],['gross_profit','الربح قبل المرتجعات والمصروفات',1]]],
+    purchases:['المشتريات','purchases','created_at',[['id','العملية'],['invoice_number','الفاتورة'],['supplier_name','المورد'],['created_at','التاريخ',2],['total_amount','المبلغ',1]]],
+    expenses:['المصروفات','expenses','created_at',[['id','الرقم'],['expense_name','المصروف'],['created_at','التاريخ',2],['amount','المبلغ',1],['notes','الملاحظات']]],
+    returns:['المرتجعات','sales_returns','created_at',[['return_number','رقم المرتجع'],['sale_id','رقم البيع'],['created_at','التاريخ',2],['refund_amount','المبلغ المسترد',1],['item_condition','حالة القطعة'],['reason','السبب']]],
+    profits:['الأرباح والخسائر',null,'created_at',[]],
+    stock:['المخزون الحالي','stock_summary',null,[['product_name','الصنف'],['barcode','الباركود'],['available_quantity','المتاح'],['sold_quantity','المباع'],['damaged_quantity','التالف'],['expired_quantity','المنتهي'],['stock_cost','قيمة المخزون',1]]],
+    top:['الأصناف الأكثر مبيعاً (إجمالي الفترات)','top_selling_products',null,[['product_name','الصنف'],['sold_quantity','الكمية'],['total_sales','المبيعات',1],['gross_profit','الربح',1]]],
+    low:['الأصناف منخفضة المخزون','low_stock',null,[['product_name','الصنف'],['available_quantity','المتاح'],['min_stock','الحد الأدنى']]],
+    balances:['أرصدة الموردين الحالية','supplier_balances',null,[['supplier_name','المورد'],['total_purchases','المشتريات',1],['total_paid','المدفوع',1],['remaining_balance','المتبقي',1]]],
+    payments:['دفعات الموردين','supplier_payments','created_at',[['id','الرقم'],['supplier_name','المورد'],['purchase_id','عملية الشراء'],['created_at','التاريخ',2],['amount','الدفعة',1],['notes','الملاحظات']]],
+    invoices:['الفواتير','invoice_summary','created_at',[['invoice_number','الفاتورة'],['created_at','التاريخ',2],['payment_method','الدفع'],['total_amount','الإجمالي',1],['refund_amount','المرتجعات لجميع التواريخ',1],['net_amount','الصافي',1],['invoice_status','الحالة']]]
+  };
+  root.innerHTML = `<section id="reportPanel" dir="rtl"><style>#reportPanel .rpbox{background:white;border:1px solid #dce7e1;border-radius:14px;padding:20px;margin:12px 0}#reportPanel .rpgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}#reportPanel button{background:#164e3b;color:white;border:0;border-radius:8px;padding:12px;margin:5px;cursor:pointer}#reportPanel button:disabled{opacity:.5}#reportPanel input,#reportPanel select{width:100%;padding:10px;box-sizing:border-box}#reportPanel table{width:100%;border-collapse:collapse}#reportPanel th{background:#164e3b;color:white}#reportPanel td,#reportPanel th{padding:10px;border:1px solid #dce7e1;text-align:center}#reportPanel .rpstat{padding:15px;border:1px solid #a9c9b8;border-radius:10px;text-align:center}</style><div class="rpbox"><h2>التقارير الشاملة | حوامض سيلين</h2><div class="rpgrid"><label>نوع التقرير<select id="rpType">${Object.entries(configs).map(([k,c])=>`<option value="${k}">${c[0]}</option>`).join('')}</select></label><label>من تاريخ<input id="rpFrom" type="date" value="${today.slice(0,7)}-01"></label><label>إلى تاريخ<input id="rpTo" type="date" value="${today}"></label></div><button id="rpRun">عرض / تحديث التقرير</button><button id="rpPrint" disabled>طباعة / PDF</button><button id="rpExport" disabled>تصدير CSV (Excel)</button><p id="rpMessage"></p></div><div class="rpbox"><h3 id="rpTitle"></h3><div class="rpgrid" id="rpStats"></div><div style="overflow:auto;margin-top:15px"><table id="rpTable"></table></div></div></section>`;
+  const panel=$('reportPanel'), el=id=>panel.querySelector('#'+id);
+  let snapshot=null, token=0;
+  const invalidate=()=>{token++;snapshot=null;el('rpPrint').disabled=el('rpExport').disabled=true;el('rpTable').replaceChildren();el('rpStats').replaceChildren();el('rpTitle').textContent='';};
+  function sync(){invalidate();const dated=!!configs[el('rpType').value][2];el('rpFrom').disabled=el('rpTo').disabled=!dated;el('rpMessage').textContent=dated?'حدد الفترة ثم اضغط عرض التقرير':'هذا التقرير يعرض الحالة الحالية أو جميع الفترات';}
+  el('rpType').onchange=sync;el('rpFrom').onchange=el('rpTo').onchange=sync;
+  async function fetchRows(table,field,from,to,order){const out=[];for(let offset=0;;){let q=db.from(table).select('*').order(order);if(field==='sale_date')q=q.gte(field,from).lte(field,to);else if(field){const end=new Date(to+'T00:00:00+03:00');end.setUTCDate(end.getUTCDate()+1);q=q.gte(field,from+'T00:00:00+03:00').lt(field,end.toISOString());}const {data,error}=await q.range(offset,offset+499);if(error)throw error;if(!data?.length)return out;out.push(...data);offset+=data.length;}}
+  function tableInto(table,headers,rows){table.replaceChildren();const h=table.createTHead().insertRow();headers.forEach(v=>{const th=table.ownerDocument.createElement('th');th.textContent=v;h.append(th);});const b=table.createTBody();rows.forEach(v=>{const r=b.insertRow();v.forEach(x=>r.insertCell().textContent=x??'—');});}
+  el('rpRun').onclick=async()=>{invalidate();const run=token;const key=el('rpType').value,[title,source,field,cols]=configs[key],from=el('rpFrom').value,to=el('rpTo').value;const active=()=>panel.isConnected&&run===token&&currentProfile?.role==='admin';el('rpMessage').textContent='جاري تحميل البيانات...';try{if(field&&(!from||!to||from>to))throw Error('حدد فترة صحيحة');let headers,rows,stats=[];
+    if(key==='profits'){
+      const [sales,returns,expenses]=await Promise.all([fetchRows('daily_sales','sale_date',from,to,'sale_date'),fetchRows('sales_returns','created_at',from,to,'id'),fetchRows('expenses','created_at',from,to,'id')]);
+      const revenue=sum(sales,'revenue'),cost=sum(sales,'cost'),refund=sum(returns,'refund_amount'),restored=sum(returns.filter(r=>r.item_condition==='resellable'),'purchase_price'),expense=sum(expenses,'amount');
+      // تكلفة المرتجعات القابلة لإعادة البيع فقط؛ تطابق حالة resellable في دالة الإرجاع.
+      const net=revenue-refund-cost+restored-expense;
+      rows=[['إجمالي المبيعات',money(revenue)],['المرتجعات',money(refund)],['صافي المبيعات',money(revenue-refund)],['تكلفة المبيعات',money(cost)],['تكلفة المرتجعات المستردة',money(restored)],['إجمالي الربح',money(revenue-refund-cost+restored)],['المصروفات',money(expense)],['صافي الربح',money(net)]];headers=['البند','المبلغ (ريال)'];stats=[['صافي الربح',money(net)+' ريال']];
+    }else{
+      let data=await fetchRows(source,field,from,to,field==='sale_date'?'sale_date':(['stock','top','low'].includes(key)?'product_id':key==='balances'?'supplier_id':'id'));
+      if(['purchases','payments'].includes(key)){const suppliers=await fetchRows('suppliers',null,null,null,'id');const names=new Map(suppliers.map(r=>[String(r.id),r.name]));data=data.map(r=>({...r,supplier_name:names.get(String(r.supplier_id))||'—'}));}
+      if(key==='monthly'){const groups=new Map();for(const r of data){const m=r.sale_date.slice(0,7);if(!groups.has(m))groups.set(m,{sale_date:m});const g=groups.get(m);for(const k of ['invoice_count','sold_quantity','revenue','cost','gross_profit'])g[k]=(g[k]||0)+Number(r[k]||0);}data=[...groups.values()];}
+      if(key==='top')data.sort((a,b)=>Number(b.sold_quantity)-Number(a.sold_quantity));
+      headers=cols.map(c=>c[1]);rows=data.map(r=>cols.map(([k,l,t])=>r[k]==null?'—':t===1?money(r[k]):t===2?date(r[k]):r[k]));stats=[['عدد السجلات',data.length]];for(const [k,l,t] of cols)if(t===1)stats.push([l,money(sum(data,k))+' ريال']);
+    }
+    if(!active())return;const period=field?`${from} — ${to}`:'الحالة الحالية / جميع الفترات';snapshot={title,period,headers,rows,stats};el('rpTitle').textContent=title+' | '+period;tableInto(el('rpTable'),headers,rows);for(const [label,value] of stats){const box=document.createElement('div');box.className='rpstat';const a=document.createElement('div'),b=document.createElement('h3');a.textContent=label;b.textContent=value;box.append(a,b);el('rpStats').append(box);}el('rpMessage').textContent=rows.length?'تم تحميل التقرير':'لا توجد سجلات في الفترة';el('rpPrint').disabled=el('rpExport').disabled=false;
+  }catch(e){if(active())el('rpMessage').textContent='تعذر تحميل التقرير: '+e.message;}};
+  el('rpPrint').onclick=()=>{if(!snapshot)return;const w=window.open('','_blank');if(!w)return notify('اسمح بالنوافذ المنبثقة',true);const d=w.document;d.documentElement.dir='rtl';d.title=snapshot.title;const style=d.createElement('style');style.textContent='body{font-family:Tahoma,Arial;padding:15px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #aaa;padding:8px;text-align:center}th{background:#e5eee8}@page{size:A4 landscape;margin:12mm}';d.head.append(style);for(const v of ['حوامض سيلين',snapshot.title,snapshot.period,...snapshot.stats.map(s=>s.join(': '))]){const p=d.createElement('p');p.textContent=v;d.body.append(p);}const t=d.createElement('table');tableInto(t,snapshot.headers,snapshot.rows);d.body.append(t);w.focus();w.print();};
+  el('rpExport').onclick=()=>{if(!snapshot)return;const quote=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s)&&!/^[-+]?\d+(\.\d+)?$/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};const csv=[snapshot.headers,...snapshot.rows].map(r=>r.map(quote).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=snapshot.title+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  sync();await el('rpRun').onclick();
 }
