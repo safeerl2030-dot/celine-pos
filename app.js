@@ -195,7 +195,11 @@ async function openPage(page) {
 
 } else if (page === "pos") {
 
-  await loadPOS();
+ await loadPOS();
+
+} else if (page === "invoices") {
+
+  await loadInvoices();
 
 } else {
     const content = $("pageContent");
@@ -2789,4 +2793,227 @@ checkoutButton.onclick = async () => {
 
   renderCart();
   $("posBarcode").focus();
+}
+
+
+async function loadInvoices() {
+  const content = $("pageContent");
+
+  content.innerHTML = `
+    <div class="card" dir="rtl">
+      <h2>🧾 إدارة الفواتير</h2>
+
+      <input id="invoiceSearch"
+        placeholder="البحث برقم الفاتورة">
+
+      <button id="invoiceRefresh">
+        تحديث الفواتير
+      </button>
+
+      <h3 id="invoiceSummary"></h3>
+      <p id="invoiceMessage"></p>
+      <div id="invoiceTable"></div>
+    </div>
+  `;
+
+  const search = $("invoiceSearch");
+  const message = $("invoiceMessage");
+  let invoices = [];
+
+  const paymentNames = {
+    cash: "نقدي",
+    card: "شبكة",
+    transfer: "تحويل بنكي"
+  };
+
+  function renderInvoices() {
+    const keyword = search.value.trim().toLowerCase();
+
+    const filtered = invoices.filter(invoice =>
+      String(invoice.invoice_number)
+        .toLowerCase().includes(keyword)
+    );
+
+    $("invoiceSummary").textContent =
+      "عدد الفواتير: " + filtered.length +
+      " | الإجمالي: " +
+      filtered.reduce((sum, invoice) =>
+        sum + Number(invoice.total_amount), 0
+      ).toFixed(2) + " ريال";
+
+    const table = document.createElement("table");
+    const header = table.insertRow();
+
+    [
+      "رقم الفاتورة",
+      "التاريخ",
+      "طريقة الدفع",
+      "الإجمالي",
+      "الطباعة"
+    ].forEach(label => {
+      const th = document.createElement("th");
+      th.textContent = label;
+      header.appendChild(th);
+    });
+
+    filtered.forEach(invoice => {
+      const row = table.insertRow();
+
+      row.insertCell().textContent =
+        invoice.invoice_number;
+
+      row.insertCell().textContent =
+        new Date(invoice.created_at)
+          .toLocaleString("ar-SA", {
+            timeZone: "Asia/Riyadh",
+            calendar: "gregory"
+          });
+
+      row.insertCell().textContent =
+        paymentNames[invoice.payment_method] ||
+        invoice.payment_method;
+
+      row.insertCell().textContent =
+        Number(invoice.total_amount)
+          .toFixed(2) + " ريال";
+
+      const button = document.createElement("button");
+      button.textContent = "🖨️ طباعة";
+
+      button.onclick = () => printInvoice(invoice);
+
+      row.insertCell().appendChild(button);
+    });
+
+    $("invoiceTable").replaceChildren(table);
+  }
+
+  async function fetchInvoices() {
+    message.textContent = "جاري تحميل الفواتير...";
+
+    try {
+      const rows = [];
+      const size = 500;
+
+      for (let offset = 0; ; offset += size) {
+        const { data, error } = await db
+          .from("sales")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(offset, offset + size - 1);
+
+        if (error) throw error;
+
+        rows.push(...data);
+
+        if (data.length < size) break;
+      }
+
+      invoices = rows;
+      renderInvoices();
+      message.textContent = "";
+
+    } catch (error) {
+      message.textContent = error.message;
+    }
+  }
+
+  async function printInvoice(invoice) {
+    const win = window.open("", "_blank");
+
+    if (!win) {
+      alert("يرجى السماح بالنوافذ المنبثقة");
+      return;
+    }
+
+    win.document.body.textContent =
+      "جاري تحميل الفاتورة...";
+
+    try {
+      const { data: items, error } = await db
+        .from("sale_items")
+        .select("*")
+        .eq("sale_id", invoice.id);
+
+      if (error) throw error;
+
+      win.document.title = "فاتورة حوامض سيلين";
+      win.document.body.replaceChildren();
+      win.document.body.dir = "rtl";
+
+      win.document.body.style.cssText =
+        "font-family:Arial;padding:20px;";
+
+      function line(tag, value) {
+        const element = win.document.createElement(tag);
+        element.textContent = value;
+        win.document.body.appendChild(element);
+      }
+
+      line("h1", "حوامض سيلين");
+      line("h2", "فاتورة مبيعات");
+      line("p", "رقم الفاتورة: " + invoice.invoice_number);
+
+      line("p", "التاريخ: " +
+        new Date(invoice.created_at)
+          .toLocaleString("ar-SA", {
+            timeZone: "Asia/Riyadh",
+            calendar: "gregory"
+          }));
+
+      line("p", "طريقة الدفع: " +
+        (paymentNames[invoice.payment_method] ||
+          invoice.payment_method));
+
+      win.document.body.appendChild(
+        win.document.createElement("hr")
+      );
+
+      for (const item of items) {
+        const { data: stock, error: stockError } =
+          await db.from("inventory_items")
+            .select("serial_number,product_id")
+            .eq("id", item.inventory_item_id)
+            .single();
+
+        if (stockError) throw stockError;
+
+        const { data: product, error: productError } =
+          await db.from("products")
+            .select("name")
+            .eq("id", stock.product_id)
+            .single();
+
+        if (productError) throw productError;
+
+        line("h3", product.name);
+        line("p", "الباركود: " + stock.serial_number);
+        line("p", "السعر: " +
+          Number(item.sale_price).toFixed(2) + " ريال");
+      }
+
+      win.document.body.appendChild(
+        win.document.createElement("hr")
+      );
+
+      line("h2", "الإجمالي: " +
+        Number(invoice.total_amount)
+          .toFixed(2) + " ريال");
+
+      line("p", "شكراً لتسوقكم من حوامض سيلين");
+
+      win.focus();
+      win.print();
+
+    } catch (error) {
+      win.document.body.textContent =
+        "تعذر تحميل الفاتورة: " + error.message;
+    }
+  }
+
+  search.oninput = renderInvoices;
+  $("invoiceRefresh").onclick = fetchInvoices;
+
+  await fetchInvoices();
 }
