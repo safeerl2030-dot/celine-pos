@@ -219,6 +219,8 @@ async function openPage(page) {
     await loadAlerts();
 } else if (page === "users") {
     await loadUsers();
+} else if (page === "barcode") {
+    await loadBarcodes();
 } else if (page === "settings") {
     await loadStoreSettings();
 } else {
@@ -4985,4 +4987,49 @@ async function loadStoreSettings() {
 
   };
 
+}
+
+async function loadBarcodes() {
+  const host = $('pageContent');
+  host.innerHTML = `<section class="card" id="celBarcodePanel"><h2>إصدار الباركود | حوامض سيلين</h2><p>طباعة الأرقام الموجودة في المخزون دون إضافة قطع جديدة.</p><div class="toolbar"><input id="bcSearch" placeholder="البحث باسم الصنف أو الباركود"><select id="bcProduct"></select><select id="bcMode"><option value="serial">تسلسلي</option><option value="standard">باركود المنتج الأصلي</option></select><label>عدد الملصقات <input id="bcCount" type="number" min="1" max="100" value="1"></label><button id="bcMake">تجهيز الملصقات</button><button id="bcPrint" disabled>طباعة الملصقات</button></div><p id="bcMessage"></p><div id="bcPreview" style="display:flex;flex-wrap:wrap;gap:8px"></div></section>`;
+  const panel = $('celBarcodePanel');
+  const el = id => panel.querySelector('#'+id);
+  const msg = t => el('bcMessage').textContent=t;
+  try {
+    const products=[];
+    for(let offset=0;;offset+=500){
+      const {data,error}=await db.from('products').select('id,name,barcode,sale_price').eq('is_active',true).order('id').range(offset,offset+499);
+      if(error)throw error; products.push(...data); if(data.length<500)break;
+    }
+    const {data:settings,error}=await db.from('store_settings').select('store_name,tax_enabled,tax_rate').eq('id',1).single();
+    if(error)throw error;
+    if(!panel.isConnected)return;
+    const select=el('bcProduct'), preview=el('bcPreview');
+    function clear(){preview.replaceChildren();el('bcPrint').disabled=true;}
+    function filter(){clear();const q=el('bcSearch').value.trim().toLowerCase();select.replaceChildren();for(const p of products.filter(p=>[p.name,p.barcode].some(v=>String(v??'').toLowerCase().includes(q))))select.add(new Option(p.name+' — '+(p.barcode||'بدون باركود أصلي'),String(p.id)));}
+    filter();el('bcSearch').oninput=filter;select.onchange=clear;el('bcMode').onchange=clear;el('bcCount').oninput=clear;
+    el('bcMake').onclick=async()=>{
+      clear();const button=el('bcMake');button.disabled=true;
+      try{
+        const p=products.find(p=>String(p.id)===select.value), count=Number(el('bcCount').value), mode=el('bcMode').value;
+        if(!p||!Number.isInteger(count)||count<1||count>100)throw Error('اختر صنفاً وعدداً من 1 إلى 100');
+        let codes;
+        if(mode==='serial'){
+          const {data,error}=await db.from('inventory_items').select('id,serial_number').eq('product_id',p.id).eq('status','available').not('serial_number','is',null).order('id').limit(count);
+          if(error)throw error;codes=data.map(x=>x.serial_number);if(codes.length!==count)throw Error('عدد القطع المتوفرة أقل من المطلوب');if(new Set(codes).size!==codes.length)throw Error('توجد أرقام مكررة');
+        }else{if(!p.barcode)throw Error('لا يوجد باركود أصلي لهذا الصنف');codes=Array(count).fill(p.barcode);}
+        if(!window.JsBarcode)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js';s.onload=resolve;s.onerror=()=>reject(Error('تعذر تحميل مكتبة الباركود'));document.head.append(s);});
+        if(!panel.isConnected)return;
+        if(select.value!==String(p.id)||el('bcMode').value!==mode||Number(el('bcCount').value)!==count)throw Error('تغير الاختيار، أعد تجهيز الملصقات');
+        const price=Number(p.sale_price)*(1+(settings.tax_enabled?Number(settings.tax_rate)/100:0));
+        for(const code of codes){const label=document.createElement('div');label.className='cel-print-label';label.style.cssText='width:50mm;height:30mm;box-sizing:border-box;border:1px solid #ddd;background:white;color:black;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;font:11px Arial';
+          for(const value of [settings.store_name,p.name]){const line=document.createElement('div');line.textContent=value;label.append(line);}
+          const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');label.append(svg);window.JsBarcode(svg,String(code),{format:'CODE128',width:1.5,height:34,fontSize:10,margin:10});svg.style.maxWidth='48mm';svg.style.height='15mm';
+          const amount=document.createElement('b');amount.textContent=price.toFixed(2)+' ريال';label.append(amount);preview.append(label);
+        }el('bcPrint').disabled=false;msg('تم تجهيز '+codes.length+' ملصق');
+      }catch(e){clear();msg(e.message);}finally{button.disabled=false;}
+    };
+    el('bcPrint').onclick=()=>{const w=window.open('','_blank');if(!w){msg('اسمح بالنوافذ المنبثقة للطباعة');return;}w.document.write('<!doctype html><html dir="rtl"><meta charset="utf-8"><title>ملصقات الباركود</title><style>@page{size:50mm 30mm;margin:0}body{margin:0}.cel-print-label{break-after:page;page-break-after:always;border:0!important}.cel-print-label:last-child{break-after:auto;page-break-after:auto}</style><body></body></html>');w.document.close();for(const label of preview.children)w.document.body.append(w.document.importNode(label,true));w.focus();w.print();};
+    msg('تم تحميل الأصناف');
+  }catch(e){if(panel.isConnected)msg(e.message);}
 }
