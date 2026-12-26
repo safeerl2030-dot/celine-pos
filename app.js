@@ -365,6 +365,7 @@ async function loadDashboard() {
     );
   }
 await loadDashboardCharts();
+  await loadSmartAlerts();
 }
 
 async function loadDashboardCharts() {
@@ -2276,3 +2277,127 @@ async function loadSupplierPayments() {
     notify(e.message, true);
   }
 }
+// CELINE SMART ALERTS
+
+async function loadSmartAlerts() {
+  const grid = document.querySelector(
+    "#pageContent .stats-grid"
+  );
+
+  if (!grid) return;
+
+  document.getElementById("smartAlerts")?.remove();
+
+  const panel = document.createElement("div");
+
+  panel.id = "smartAlerts";
+  panel.className = "panel";
+  panel.style.marginTop = "20px";
+
+  panel.innerHTML = `
+    <h2>🔔 مركز التنبيهات الذكية</h2>
+
+    <div class="stats-grid">
+
+      <div class="stat-card red">
+        <h3>منتهية الصلاحية</h3>
+        <strong id="expiredCount">—</strong>
+      </div>
+
+      <div class="stat-card orange">
+        <h3>تنتهي خلال 30 يوم</h3>
+        <strong id="expiringCount">—</strong>
+      </div>
+
+      <div class="stat-card orange">
+        <h3>الأصناف الناقصة</h3>
+        <strong id="alertLowStock">—</strong>
+      </div>
+
+      <div class="stat-card blue">
+        <h3>مستحقات الموردين</h3>
+        <strong id="alertSupplierBalance">—</strong>
+      </div>
+
+    </div>
+
+    <p id="smartAlertMessage"></p>
+  `;
+
+  grid.after(panel);
+
+  const today = new Intl.DateTimeFormat(
+    "en-CA",
+    {
+      timeZone: "Asia/Riyadh",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }
+  ).format(new Date());
+
+  const future = new Date(today + "T00:00:00Z");
+
+  future.setUTCDate(future.getUTCDate() + 30);
+
+  const limit = future.toISOString().slice(0, 10);
+
+  const tasks = [
+
+    {
+      id: "expiredCount",
+      query: () => db
+        .from("inventory_items")
+        .select("*", { count: "exact", head: true })
+        .eq("status", "available")
+        .lt("expiry_date", today)
+    },
+
+    {
+      id: "expiringCount",
+      query: () => db
+        .from("inventory_items")
+        .select("*", { count: "exact", head: true })
+        .eq("status", "available")
+        .gte("expiry_date", today)
+        .lte("expiry_date", limit)
+    },
+
+    {
+      id: "alertLowStock",
+      query: () => db
+        .from("low_stock")
+        .select("*", { count: "exact", head: true })
+    }
+
+  ];
+
+  const errors = [];
+
+  await Promise.all(tasks.map(async task => {
+    try {
+      const { count, error } = await task.query();
+
+      if (error) throw error;
+
+      panel.querySelector("#" + task.id)
+        .textContent = count ?? 0;
+
+    } catch (error) {
+      errors.push(error.message);
+    }
+  }));
+
+  panel.querySelector("#alertSupplierBalance")
+    .textContent =
+      document.getElementById("supplierBalance")
+        ?.textContent || "—";
+
+  panel.querySelector("#smartAlertMessage")
+    .textContent = errors.length
+      ? "تعذر تحميل بعض التنبيهات: " + errors.join(" | ")
+      : "تم تحديث التنبيهات حسب بيانات المخزون.";
+
+}
+
+// END CELINE SMART ALERTS
