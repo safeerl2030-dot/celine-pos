@@ -2838,22 +2838,71 @@ async function loadInvoices() {
         .toLowerCase().includes(keyword)
     );
 
-    $("invoiceSummary").textContent =
-      "عدد الفواتير: " + filtered.length +
-      " | الإجمالي: " +
-      filtered.reduce((sum, invoice) =>
-        sum + Number(invoice.total_amount), 0
-      ).toFixed(2) + " ريال";
+  const totalSales = filtered.reduce(
+  (sum, invoice) =>
+    sum + Math.round(Number(invoice.total_amount ?? 0) * 100),
+  0
+) / 100;
+
+const totalRefunds = filtered.reduce(
+  (sum, invoice) =>
+    sum + Math.round(Number(invoice.refund_amount ?? 0) * 100),
+  0
+) / 100;
+
+const netSales = totalSales - totalRefunds;
+
+$("invoiceSummary").innerHTML = `
+  <div style="
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+    gap:15px;
+    margin:20px 0;
+  ">
+
+    <div class="card" style="border:1px solid #16a34a">
+      <p>إجمالي المبيعات</p>
+      <h2 style="color:#16a34a">
+        ${totalSales.toFixed(2)} ريال
+      </h2>
+    </div>
+
+    <div class="card" style="border:1px solid #dc2626">
+      <p>إجمالي المرتجعات</p>
+      <h2 style="color:#dc2626">
+        ${totalRefunds.toFixed(2)} ريال
+      </h2>
+    </div>
+
+    <div class="card" style="border:1px solid #2563eb">
+      <p>صافي المبيعات</p>
+      <h2 style="color:#2563eb">
+        ${netSales.toFixed(2)} ريال
+      </h2>
+    </div>
+
+    <div class="card" style="border:1px solid #9333ea">
+      <p>عدد الفواتير</p>
+      <h2 style="color:#9333ea">
+        ${filtered.length}
+      </h2>
+    </div>
+
+  </div>
+`;
 
     const table = document.createElement("table");
     const header = table.insertRow();
 
-    [
-      "رقم الفاتورة",
-      "التاريخ",
-      "طريقة الدفع",
-      "الإجمالي",
-      "الطباعة"
+   [
+  "رقم الفاتورة",
+  "التاريخ",
+  "طريقة الدفع",
+  "الإجمالي",
+  "المرتجعات",
+  "صافي المبيعات",
+  "حالة الفاتورة",
+  "الطباعة"
     ].forEach(label => {
       const th = document.createElement("th");
       th.textContent = label;
@@ -2880,7 +2929,34 @@ async function loadInvoices() {
       row.insertCell().textContent =
         Number(invoice.total_amount)
           .toFixed(2) + " ريال";
+row.insertCell().textContent =
+  Number(invoice.refund_amount ?? 0)
+    .toFixed(2) + " ريال";
 
+row.insertCell().textContent =
+  Number(invoice.net_amount ?? 0)
+    .toFixed(2) + " ريال";
+
+const statusCell = row.insertCell();
+
+const statusNames = {
+  completed: "مكتملة",
+  fully_returned: "مرتجعة بالكامل",
+  partially_returned: "مرتجعة جزئياً"
+};
+
+statusCell.textContent =
+  statusNames[invoice.invoice_status] ||
+  "غير محددة";
+
+statusCell.style.fontWeight = "bold";
+
+statusCell.style.color =
+  invoice.invoice_status === "completed"
+    ? "#16a34a"
+    : invoice.invoice_status === "fully_returned"
+    ? "#dc2626"
+    : "#d97706";
       const button = document.createElement("button");
       button.textContent = "🖨️ طباعة";
 
@@ -2901,8 +2977,8 @@ async function loadInvoices() {
 
       for (let offset = 0; ; offset += size) {
         const { data, error } = await db
-          .from("sales")
-          .select("*")
+         .from("invoice_summary")
+.select("*")
           .order("created_at", { ascending: false })
           .order("id", { ascending: false })
           .range(offset, offset + size - 1);
@@ -3001,9 +3077,23 @@ async function loadInvoices() {
         win.document.createElement("hr")
       );
 
-      line("h2", "الإجمالي: " +
-        Number(invoice.total_amount)
-          .toFixed(2) + " ريال");
+     line("h3", "إجمالي الفاتورة: " +
+  Number(invoice.total_amount).toFixed(2) + " ريال");
+
+line("p", "قيمة المرتجعات: " +
+  Number(invoice.refund_amount ?? 0).toFixed(2) + " ريال");
+
+line("h2", "صافي الفاتورة: " +
+  Number(invoice.net_amount).toFixed(2) + " ريال");
+
+const invoiceStatusNames = {
+  completed: "مكتملة",
+  fully_returned: "مرتجعة بالكامل",
+  partially_returned: "مرتجعة جزئياً"
+};
+
+line("p", "حالة الفاتورة: " +
+  (invoiceStatusNames[invoice.invoice_status] || "غير محددة"));
 
       line("p", "شكراً لتسوقكم من حوامض سيلين");
 
