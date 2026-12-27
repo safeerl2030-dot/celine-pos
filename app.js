@@ -2569,6 +2569,9 @@ async function loadPOS() {
   content.innerHTML = `
     <div class="panel">
       <h2>🛒 الكاشير والمبيعات</h2>
+      <label>طريقة إدخال الصنف</label>
+      <select id="posMode"><option value="manual">إدخال يدوي</option><option value="select">اختيار من القائمة</option><option value="scanner">قارئ الباركود</option></select>
+      <div id="posPicker" hidden><input id="posSearch" placeholder="بحث باسم الصنف أو الباركود"><select id="posProduct"><option value="">اختر الصنف</option></select><button id="posRefresh" type="button">تحديث الأصناف</button></div>
       <p>امسح الباركود أو أدخل الرقم التسلسلي</p>
 
       <input id="posBarcode"
@@ -2644,14 +2647,17 @@ async function loadPOS() {
 
   async function addItem() {
     const input = $("posBarcode");
+    const selected = $("posMode").value === "select" ? $("posProduct").value : "";
     const code = input.value.trim();
 
-    if (!code) return;
+    if (!code && !selected) return;
+    if ($("posAdd").disabled) return;
 
     $("posAdd").disabled = true;
+    $("posMode").disabled = true;
 
     try {
-      const { data: items, error } = await db
+      const { data: items, error } = selected ? {data: [], error: null} : await db
         .from("pos_inventory")
         .select("id,product_id,serial_number,expiry_date")
         .eq("status", "available")
@@ -2663,7 +2669,7 @@ async function loadPOS() {
       let item = items?.[0];
 
       if (!item) {
-        const { data: product, error: pe } = await db
+        const { data: product, error: pe } = selected ? {data: {id: selected}, error: null} : await db
           .from("pos_products")
           .select("id")
           .eq("barcode", code)
@@ -2678,7 +2684,7 @@ async function loadPOS() {
             .select("id,product_id,serial_number,expiry_date")
             .eq("product_id", product.id)
             .eq("status", "available")
-            .order("expiry_date", { ascending: true });
+            .order("expiry_date", { ascending: true }).order("id");
 
           if (se) throw se;
 
@@ -2746,7 +2752,8 @@ async function loadPOS() {
       $("posMessage").textContent = error.message;
     } finally {
       $("posAdd").disabled = false;
-      input.focus();
+      $("posMode").disabled = false;
+      if (!input.hidden) input.focus();
     }
   }
 const checkoutButton = $("posCheckout");
@@ -2767,6 +2774,7 @@ checkoutButton.onclick = async () => {
 
     checkoutButton.disabled = true;
     $("posAdd").disabled = true;
+    $("posMode").disabled = true;
     $("posClear").disabled = true;
     $("posPayment").disabled = true;
 
@@ -2811,12 +2819,56 @@ checkoutButton.onclick = async () => {
         checkoutButton.textContent = "إتمام البيع";
         checkoutButton.disabled = cart.length === 0;
         $("posAdd").disabled = false;
+      $("posMode").disabled = false;
         $("posClear").disabled = false;
         $("posPayment").disabled = false;
         cartBox.inert = false;
-        $("posBarcode").focus();
+        if ($("posMode").value === "select") refreshChoices();
+        else $("posBarcode").focus();
     }
 };
+  const mode = $("posMode"), picker = $("posPicker"), search = $("posSearch"), select = $("posProduct"), barcode = $("posBarcode");
+  let choices = [];
+  function renderChoices() {
+    const previous = select.value;
+    const q = search.value.trim().toLowerCase();
+    select.replaceChildren(new Option("اختر الصنف", ""));
+    for (const p of choices) {
+      if (![p.name,p.barcode].some(v => String(v ?? "").toLowerCase().includes(q))) continue;
+      select.add(new Option(`${p.name} — ${Number(p.sale_price).toFixed(2)} ريال — ${p.barcode || "بدون باركود"}`, p.id));
+    }
+    select.value = previous;
+    if (select.selectedIndex < 0) select.selectedIndex = 0;
+  }
+  async function refreshChoices() {
+    try {
+      const products = [], ids = new Set();
+      const today = new Date().toLocaleDateString("en-CA", {timeZone:"Asia/Riyadh"});
+      for(let offset=0;;offset+=500) {
+        const {data,error}=await db.from("pos_inventory").select("id,product_id,expiry_date").eq("status","available").order("id").range(offset,offset+499);
+        if(error) throw error;
+        for(const item of data) if(!item.expiry_date || item.expiry_date>=today) ids.add(String(item.product_id));
+        if(data.length<500) break;
+      }
+      for(let offset=0;;offset+=500) {
+        const {data,error}=await db.from("pos_products").select("id,name,barcode,sale_price").eq("is_active",true).order("id").range(offset,offset+499);
+        if(error) throw error;
+        products.push(...data.filter(p=>ids.has(String(p.id))));
+        if(data.length<500) break;
+      }
+      choices=products.sort((a,b)=>a.name.localeCompare(b.name,"ar"));
+      if(select.isConnected) renderChoices();
+    } catch(e) { if(select.isConnected) $("posMessage").textContent=e.message; }
+  }
+  mode.onchange = () => {
+    picker.hidden = mode.value !== "select";
+    barcode.hidden = mode.value === "select";
+    barcode.value = "";
+    if(mode.value === "select") { refreshChoices(); search.focus(); }
+    else { barcode.placeholder = mode.value === "scanner" ? "امسح الباركود بالجهاز (Enter)" : "أدخل الباركود هنا"; barcode.focus(); }
+  };
+  search.oninput = renderChoices;
+  $("posRefresh").onclick = refreshChoices;
   $("posAdd").onclick = addItem;
 
   $("posBarcode").onkeydown = event => {
