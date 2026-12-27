@@ -2562,7 +2562,7 @@ async function loadDashboardSalesDetails() {
 async function loadPOS() {
   const content = $("pageContent");
   const cart = [];
-  const {data: taxSettings,error: taxError} = await db.from("store_settings").select("tax_enabled,tax_rate").eq("id",1).single();
+  const {data: taxSettings,error: taxError} = await db.rpc("get_cashier_tax_settings").single();
   if(taxError) { content.textContent = taxError.message; return; }
   const taxRate = taxSettings.tax_enabled ? Number(taxSettings.tax_rate) : 0;
 
