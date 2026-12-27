@@ -2562,6 +2562,8 @@ async function loadDashboardSalesDetails() {
 async function loadPOS() {
   const content = $("pageContent");
   const cart = [];
+  let discount = null, validating = false;
+  const subtotalCents = () => cart.reduce((n,i)=>n+Math.round(i.price*100),0);
   const {data: taxSettings,error: taxError} = await db.rpc("get_cashier_tax_settings").single();
   if(taxError) { content.textContent = taxError.message; return; }
   const taxRate = taxSettings.tax_enabled ? Number(taxSettings.tax_rate) : 0;
@@ -2585,7 +2587,9 @@ async function loadPOS() {
     <div class="panel">
       <h2>سلة المشتريات</h2>
       <div id="posCart"></div>
-      <p>قبل الضريبة: <span id="posSubtotal">0.00</span> ريال</p><p>الضريبة: <span id="posTax">0.00</span> ريال</p><h2>الإجمالي: <span id="posTotal">0.00</span> ريال</h2>
+      <label>كود الخصم</label><input id="posDiscountCode" autocomplete="off" dir="ltr" placeholder="CELINE10">
+      <button id="posApplyDiscount">تطبيق الخصم</button><button id="posRemoveDiscount">إلغاء الخصم</button><p id="posDiscountMessage"></p>
+      <p>قيمة الخصم: <span id="posDiscountAmount">0.00</span> ريال</p><p>قبل الضريبة بعد الخصم: <span id="posSubtotal">0.00</span> ريال</p><p>الضريبة: <span id="posTax">0.00</span> ريال</p><h2>الإجمالي: <span id="posTotal">0.00</span> ريال</h2>
 
       <label>طريقة الدفع</label>
       <select id="posPayment">
@@ -2599,7 +2603,7 @@ async function loadPOS() {
       </button>
 
       <button id="posClear">إلغاء السلة</button>
-      <p>حفظ الفواتير قيد التجهيز</p>
+      <p>يتم حفظ الفاتورة عند إتمام البيع</p>
     </div>
   `;
 
@@ -2629,6 +2633,7 @@ async function loadPOS() {
       button.textContent = "حذف";
       button.onclick = () => {
         cart.splice(index, 1);
+        resetDiscount();
         renderCart();
       };
 
@@ -2637,13 +2642,44 @@ async function loadPOS() {
 
     container.appendChild(table);
 
-    const subtotal = cart.reduce((sum,item)=>sum+Math.round(item.price*100),0);
-    const tax = cart.reduce((sum,item)=>sum+Math.round(item.price*taxRate+1e-9),0);
-    $("posSubtotal").textContent=(subtotal/100).toFixed(2);
+    const subtotal = subtotalCents();
+    const off = discount ? Math.round(Number(discount.discount_amount)*100) : 0;
+    let running=0, allocated=0, tax=0;
+    for(const item of [...cart].sort((a,b)=>BigInt(a.id)<BigInt(b.id)?-1:1)) {
+      const price=Math.round(item.price*100); running+=price;
+      const next=subtotal ? Math.round(off*running/subtotal+1e-9):0;
+      tax+=Math.round((price-(next-allocated))*taxRate/100+1e-9); allocated=next;
+    }
+    $("posDiscountAmount").textContent=(off/100).toFixed(2);
+    $("posSubtotal").textContent=((subtotal-off)/100).toFixed(2);
     $("posTax").textContent=(tax/100).toFixed(2);
-    $("posTotal").textContent=((subtotal+tax)/100).toFixed(2);
-    $("posCheckout").disabled = cart.length === 0;
+    $("posTotal").textContent=((subtotal-off+tax)/100).toFixed(2);
+    $("posCheckout").disabled = !cart.length || validating || (!!$("posDiscountCode").value.trim() && !discount);
   }
+  function resetDiscount(){
+    discount=null;
+    $("posDiscountMessage").textContent=$("posDiscountCode").value.trim()?"أعد تطبيق الخصم بعد تغيير السلة":"";
+  }
+  const discountInput=$("posDiscountCode");
+  discountInput.oninput=()=>{resetDiscount();renderCart();};
+  $("posRemoveDiscount").onclick=()=>{discountInput.value="";resetDiscount();renderCart();};
+  $("posApplyDiscount").onclick=async()=>{
+    if(validating || $("posAdd").disabled)return;
+    const code=discountInput.value.trim().toUpperCase();
+    if(!code || !cart.length){$("posDiscountMessage").textContent="أضف أصنافاً وأدخل كود الخصم";return;}
+    validating=true;discount=null;
+    const controls=[discountInput,$("posApplyDiscount"),$("posRemoveDiscount"),$("posAdd"),$("posClear"),$("posMode")];
+    controls.forEach(e=>e.disabled=true);$("posCart").inert=true;renderCart();
+    try{
+      const {data,error}=await db.rpc("validate_discount_code",{p_code:code,p_subtotal:subtotalCents()/100});
+      if(error)throw error;
+      if(!data?.success || !Number.isFinite(Number(data.discount_amount)) || Number(data.discount_amount)<0 || Number(data.discount_amount)>subtotalCents()/100)throw Error("تعذر التحقق من الخصم");
+      if(!discountInput.isConnected)return;
+      discount=data;discountInput.value=code;$("posDiscountMessage").textContent="تم تطبيق الخصم: "+code;
+    }catch(e){if(discountInput.isConnected)$("posDiscountMessage").textContent=e.message;}
+    finally{validating=false;controls.forEach(e=>e.disabled=false);if(discountInput.isConnected){$("posCart").inert=false;renderCart();}}
+  };
+  discountInput.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("posApplyDiscount").click();}};
 
   async function addItem() {
     const input = $("posBarcode");
@@ -2741,6 +2777,7 @@ async function loadPOS() {
         price
       });
 
+      resetDiscount();
       renderCart();
 
       $("posMessage").textContent =
@@ -2763,8 +2800,8 @@ checkoutButton.onclick = async () => {
 
     const paymentMethod = $("posPayment").value;
 
-    if (!["cash", "card"].includes(paymentMethod)) {
-        alert("اختر الدفع نقدي أو شبكة");
+    if (!["cash", "card", "transfer"].includes(paymentMethod)) {
+        alert("اختر طريقة دفع صحيحة");
         return;
     }
 
@@ -2780,6 +2817,8 @@ checkoutButton.onclick = async () => {
 
     const cartBox = $("posCart");
     cartBox.inert = true;
+    const discountControls=[discountInput,$("posApplyDiscount"),$("posRemoveDiscount")];
+    discountControls.forEach(e=>e.disabled=true);
 
     checkoutButton.textContent = "جاري حفظ الفاتورة...";
 
@@ -2788,7 +2827,8 @@ checkoutButton.onclick = async () => {
             "complete_pos_sale",
             {
                 p_item_ids: cart.map(item => item.id),
-                p_payment_method: paymentMethod
+                p_payment_method: paymentMethod,
+                p_discount_code: discount ? discount.code : null
             }
         );
 
@@ -2799,6 +2839,7 @@ checkoutButton.onclick = async () => {
         }
 
         cart.length = 0;
+        discountInput.value="";resetDiscount();
         renderCart();
 
         $("posMessage").textContent =
@@ -2817,7 +2858,9 @@ checkoutButton.onclick = async () => {
         alert("تعذر تأكيد البيع: " + error.message);
     } finally {
         checkoutButton.textContent = "إتمام البيع";
-        checkoutButton.disabled = cart.length === 0;
+        if(!discountInput.isConnected)return;
+        discountControls.forEach(e=>e.disabled=false);
+        renderCart();
         $("posAdd").disabled = false;
       $("posMode").disabled = false;
         $("posClear").disabled = false;
@@ -2881,6 +2924,7 @@ checkoutButton.onclick = async () => {
 
   $("posClear").onclick = () => {
     cart.length = 0;
+    discountInput.value="";resetDiscount();
     renderCart();
   };
 
@@ -3168,7 +3212,10 @@ statusCell.style.color =
 
      const subtotal = items.reduce((sum,item)=>sum+Number(item.sale_price),0);
      const tax = items.reduce((sum,item)=>sum+Number(item.tax_amount||0),0);
-     line("p", "قبل الضريبة: " + subtotal.toFixed(2) + " ريال");
+     const off = items.reduce((sum,item)=>sum+Number(item.discount_amount||0),0);
+     line("p", "قبل الخصم: " + subtotal.toFixed(2) + " ريال");
+     line("p", "الخصم: " + off.toFixed(2) + " ريال");
+     line("p", "قبل الضريبة بعد الخصم: " + (subtotal-off).toFixed(2) + " ريال");
      line("p", "الضريبة: " + tax.toFixed(2) + " ريال");
      line("h3", "إجمالي الفاتورة: " +
   Number(invoice.total_amount).toFixed(2) + " ريال");
@@ -3444,7 +3491,7 @@ async function loadReturns() {
           stock.serial_number;
 
         row.insertCell().textContent =
-          money(Number(item.sale_price)+Number(item.tax_amount||0));
+          money(Number(item.sale_price)-Number(item.discount_amount||0)+Number(item.tax_amount||0));
 
         const button =
           document.createElement("button");
@@ -3474,7 +3521,7 @@ async function loadReturns() {
 
           if (!confirm(
             "تأكيد إرجاع الصنف بمبلغ " +
-            money(Number(item.sale_price)+Number(item.tax_amount||0))
+            money(Number(item.sale_price)-Number(item.discount_amount||0)+Number(item.tax_amount||0))
           )) return;
 
           busy = true;
@@ -4689,6 +4736,7 @@ async function loadStoreSettings() {
   `;
 
   const form = $("storeSettingsForm");
+  mountDiscountAdmin(form);
   const message = $("stMessage");
   const saveButton = $("stSave");
 
@@ -4917,3 +4965,13 @@ async function loadInventory() {
  const form=document.getElementById('loginForm');if(form)add(form);
  };if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
+
+function mountDiscountAdmin(form){
+  if(currentProfile?.role!=="admin")return;
+  const panel=document.createElement("section");panel.className="panel";
+  panel.innerHTML=`<h2>إدارة أكواد الخصم</h2><form id="dcForm"><label>الكود<input name="code" required maxlength="50"></label><label>نوع الخصم<select name="discount_type"><option value="percentage">نسبة مئوية</option><option value="fixed">مبلغ ثابت</option></select></label><label>قيمة الخصم<input name="discount_value" type="number" min="0.01" step="0.01" required></label><label>الحد الأدنى للمشتريات<input name="min_purchase" type="number" min="0" step="0.01" value="0" required></label><label>الحد الأقصى للاستخدام (اختياري)<input name="max_uses" type="number" min="1" step="1"></label><label>بداية العرض (اختياري)<input name="starts_at" type="datetime-local"></label><label>نهاية العرض (اختياري)<input name="expires_at" type="datetime-local"></label><button type="submit">إنشاء الكود</button></form><p id="dcMessage"></p><div style="overflow:auto" id="dcRows"></div>`;
+  form.after(panel);const f=panel.querySelector("form"),msg=panel.querySelector("#dcMessage"),box=panel.querySelector("#dcRows");let busy=false;
+  async function refresh(){const {data,error}=await db.from("discount_codes").select("*").order("id",{ascending:false});if(error)throw error;if(!panel.isConnected)return;const t=document.createElement("table"),h=t.insertRow();for(const name of ["الكود","النوع","القيمة","الحد الأدنى","الاستخدام","الانتهاء","الحالة"]){const th=document.createElement("th");th.textContent=name;h.append(th);}for(const d of data){const r=t.insertRow();for(const v of [d.code,d.discount_type==="percentage"?"نسبة":"مبلغ",d.discount_value,d.min_purchase,`${d.used_count} / ${d.max_uses??"∞"}`,d.expires_at?new Date(d.expires_at).toLocaleString("ar-SA"):"بدون انتهاء"]){r.insertCell().textContent=v;}const b=document.createElement("button");b.textContent=d.is_active?"تعطيل":"تفعيل";b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{const {error}=await db.from("discount_codes").update({is_active:!d.is_active}).eq("id",d.id).select("id").single();if(error)throw error;await refresh();}catch(e){msg.textContent=e.message;}finally{busy=false;b.disabled=false;}};r.insertCell().append(b);}box.replaceChildren(t);}
+  f.onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;const b=f.querySelector("button");b.disabled=true;try{const v=Object.fromEntries(new FormData(f));v.code=v.code.trim().toUpperCase();if(!v.code)throw Error("أدخل الكود");v.discount_value=Number(v.discount_value);v.min_purchase=Number(v.min_purchase);if(v.discount_type==="percentage"&&v.discount_value>100)throw Error("النسبة لا تتجاوز 100");v.max_uses=v.max_uses?Number(v.max_uses):null;v.starts_at=v.starts_at?new Date(v.starts_at).toISOString():new Date().toISOString();v.expires_at=v.expires_at?new Date(v.expires_at).toISOString():null;if(v.expires_at&&v.expires_at<=v.starts_at)throw Error("تاريخ الانتهاء يجب أن يلي البداية");const {error}=await db.from("discount_codes").insert(v);if(error)throw error;f.reset();msg.textContent="تم إنشاء الكود";await refresh();}catch(e){msg.textContent=e.message;}finally{busy=false;b.disabled=false;}};
+  refresh().catch(e=>msg.textContent=e.message);
+}
