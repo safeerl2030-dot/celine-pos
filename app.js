@@ -4246,6 +4246,180 @@ async function loadUsers() {
   const panel=$('celUsers'), el=id=>panel.querySelector('#'+id);
   const active=()=>panel.isConnected&&currentUser?.id===owner&&currentProfile?.role==='admin';
   let users=[],busy=false,editing=null,resetting=null;
+  
+let permissionDialog = null;
+
+async function editPermissions(u) {
+  if (busy || !active()) return;
+
+  await run(async () => {
+    const { data, error } = await db
+      .from("user_permissions")
+      .select(
+        "section,can_view,can_add,can_edit,can_delete,can_print"
+      )
+      .eq("user_id", u.id);
+
+    if (error) throw error;
+    if (!active()) return;
+
+    permissionDialog?.remove();
+
+    const d = document.createElement("dialog");
+
+    permissionDialog = d;
+    d.dir = "rtl";
+
+    d.style.cssText = `
+      width:min(850px,90vw);
+      max-height:85vh;
+      border:1px solid #ccdcd3;
+      border-radius:14px;
+      padding:20px;
+      overflow:auto;
+    `;
+
+    const h = document.createElement("h3");
+
+    h.textContent =
+      "إدارة الصلاحيات: " + u.full_name;
+
+    d.append(h);
+
+    const form = document.createElement("form");
+    const table = document.createElement("table");
+
+    table.style.width = "100%";
+
+    const head = table.insertRow();
+
+    const fields = [
+      "can_view",
+      "can_add",
+      "can_edit",
+      "can_delete",
+      "can_print"
+    ];
+
+    [
+      "القسم",
+      "عرض",
+      "إضافة",
+      "تعديل",
+      "حذف",
+      "طباعة"
+    ].forEach(t => {
+      const th = document.createElement("th");
+      th.textContent = t;
+      head.append(th);
+    });
+
+    const entries = [];
+
+    for (const [section, label] of Object.entries(pages)) {
+
+      if (["users", "settings"].includes(section)) {
+        continue;
+      }
+
+      const row = table.insertRow();
+
+      row.insertCell().textContent = label;
+
+      const saved = data.find(
+        x => x.section === section
+      );
+
+      const inputs = fields.map(f => {
+
+        const c = document.createElement("input");
+
+        c.type = "checkbox";
+        c.checked = saved?.[f] === true;
+
+        c.setAttribute(
+          "aria-label",
+          label + " " + f
+        );
+
+        row.insertCell().append(c);
+
+        return c;
+      });
+
+      const sync = () => {
+        inputs.slice(1).forEach(c => {
+
+          if (!inputs[0].checked) {
+            c.checked = false;
+          }
+
+          c.disabled = !inputs[0].checked;
+        });
+      };
+
+      inputs[0].onchange = sync;
+
+      sync();
+
+      entries.push({
+        section,
+        inputs
+      });
+    }
+
+    form.append(table);
+
+    const save = document.createElement("button");
+
+    save.type = "submit";
+    save.textContent = "حفظ الصلاحيات";
+
+    const cancel = document.createElement("button");
+
+    cancel.type = "button";
+    cancel.textContent = "إلغاء";
+
+    cancel.onclick = () => d.close();
+
+    form.append(save, cancel);
+
+    d.append(form);
+
+    panel.append(d);
+
+    d.onclose = () => d.remove();
+
+    form.onsubmit = async e => {
+
+      e.preventDefault();
+
+      if (busy || !active()) return;
+
+      const permissions = entries.map(
+        ({ section, inputs }) => ({
+          section,
+          ...Object.fromEntries(
+            fields.map(
+              (f, i) => [f, inputs[i].checked]
+            )
+          )
+        })
+      );
+
+      d.close();
+
+      await execute({
+        action: "save_permissions",
+        id: u.id,
+        permissions
+      });
+    };
+
+    d.showModal();
+  });
+}
+
   const msg=t=>{if(active())el('cuMessage').textContent=t;};
   function closeForms(){editing=null;resetting=null;el('cuEdit').hidden=true;el('cuPassword').hidden=true;el('cuForm').reset();el('cuPassForm').reset();}
   function render(){if(!active())return;el('cuStats').textContent=`الإجمالي: ${users.length} | نشطة: ${users.filter(u=>u.is_active).length} | معطلة: ${users.filter(u=>!u.is_active).length}`;const q=el('cuSearch').value.trim().toLowerCase(), f=el('cuFilter').value, rows=el('cuRows');rows.replaceChildren();
@@ -4253,6 +4427,7 @@ async function loadUsers() {
       const row=rows.insertRow();[u.full_name,roles[u.role]||u.role,u.is_active?'نشط':'معطل',u.created_at?new Date(u.created_at).toLocaleDateString('ar-SA',{calendar:'gregory',timeZone:'Asia/Riyadh'}):'—'].forEach(v=>row.insertCell().textContent=v);const cell=row.insertCell();
       if(u.id===owner||u.role==='admin'){cell.textContent='حساب مدير محمي';continue;}
       function btn(label,fn,danger=false){const b=document.createElement('button');b.textContent=label;b.disabled=busy;b.onclick=fn;if(danger)b.className='danger';cell.append(b);}
+      btn('إدارة الصلاحيات',()=>editPermissions(u));
       btn('تعديل',()=>{closeForms();editing=u.id;el('cuForm').elements.full_name.value=u.full_name;el('cuForm').elements.role.value=u.role;el('cuEditTitle').textContent='تعديل: '+u.full_name;el('cuEdit').hidden=false;el('cuEdit').scrollIntoView();});
       btn('تغيير كلمة المرور',()=>{closeForms();resetting=u.id;el('cuPasswordTitle').textContent='تغيير كلمة المرور: '+u.full_name;el('cuPassword').hidden=false;el('cuPassword').scrollIntoView();});
       btn(u.is_active?'تعطيل':'تفعيل',()=>{if(confirm('تأكيد تغيير حالة الحساب؟'))execute({action:u.is_active?'deactivate':'activate',id:u.id});});
